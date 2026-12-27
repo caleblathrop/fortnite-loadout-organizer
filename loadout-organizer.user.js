@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      2.5
+// @version      2.6
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -512,6 +512,16 @@
   .stile .sp{display:block;height:64px;background:#262a33}.stile .sp img{width:100%;height:100%;object-fit:contain}
   .stile .sn{display:block;padding:3px 6px 0;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .stile .sr{display:block;padding:0 6px 4px;font-size:11px;color:#ffd84a}
+  .srow{display:flex;align-items:center;gap:12px;margin:2px 0 8px;flex-wrap:wrap}
+  .stars{display:flex;gap:2px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer;width:max-content;-webkit-tap-highlight-color:transparent}
+  .stars:focus-visible{outline:2px solid #ffd84a;outline-offset:4px;border-radius:6px}
+  .star{position:relative;font-size:46px;line-height:1;width:1em;height:1em;color:#3a404d}
+  .star i{display:block;width:1em;text-align:center;font-style:normal}
+  .star .f{position:absolute;left:0;top:0;height:100%;overflow:hidden;color:#ffd84a}
+  .slabel{font-weight:800;font-size:18px;color:#ffd84a;min-width:5.5em}
+  .rimg img{cursor:zoom-in}
+  .viewer{position:fixed;inset:0;z-index:2147483647;background:rgba(8,9,12,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
+  .viewer img{max-width:100%;max-height:calc(100% - 40px);object-fit:contain}.viewer p{color:#a9afbb;margin:10px 0 0;font-size:13px}
   .rbtns{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
   .rbtn{width:44px;height:44px;border-radius:8px;background:#262a33;font-weight:800;font-size:17px}.rbtn:hover{background:#3a404d}.rbtn.on{background:#ffd84a;color:#17181d}
   .keys{color:#8a909c;font-size:12.5px;margin-top:10px}
@@ -536,13 +546,14 @@
     .box,.box.small{width:100%;max-height:none;height:100%;border-radius:0;overflow:auto;padding:14px 14px 28px}
     .box .row2>select{flex:1 1 40%;min-width:0}
     input,select,textarea{font-size:16px!important}
-    .rcard{grid-template-columns:1fr;gap:12px}.rimg{width:100%;height:min(28vh,230px)}
+    .rcard{grid-template-columns:1fr;gap:12px}.rimg{width:100%;height:min(40vh,340px)}
+    .star{font-size:60px}.stars{gap:4px}.slabel{font-size:20px}
     .rname{font-size:20px}.rsub{margin-bottom:8px}
     .rbtns{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}.rbtn{width:auto;height:54px;font-size:20px}
     .chip{padding:9px 14px;font-size:14px}.stile{width:84px}
     .btn{padding:10px 13px}.top{padding:10px 12px}.top h1{font-size:17px}
     .pick{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}}
-  @media(hover:none){.keys{font-size:0}.keys::before{content:'Swipe left or right to change skins. Tap a style to rate it.';font-size:12.5px}}`;
+  @media(hover:none){.keys{font-size:0}.keys::before{content:'Slide across the stars to rate. Tap the picture to see it full size. Swipe left or right to change skins. Tap a style to rate it.';font-size:12.5px}}`;
   try { const s = new CSSStyleSheet(); s.replaceSync(CSS); root.adoptedStyleSheets = [s]; }
   catch (e) { const st = document.createElement('style'); st.textContent = CSS; root.append(st); }
   function h(tag, props, ...kids) {
@@ -719,7 +730,7 @@
           h('span', { className: 'num' }, '#' + (i + 1)),
           h('span', { className: 'thumb' }, o && img(o)),
           h('span', { className: 'rn' }, h('b', {}, o || l.name ? label(l, i) : 'Empty'),
-            h('span', { className: pr.length ? 'warn' : '' }, pr.length ? pr[0] : [outfitScore(l) ? '\u2605' + (outfitScore(l) - 0.5) : '', n ? n + (n === 1 ? ' item' : ' items') : '', (l.tags || []).join(', ')].filter(Boolean).join(' \u00b7 '))));
+            h('span', { className: pr.length ? 'warn' : '' }, pr.length ? pr[0] : [outfitScore(l) ? '\u2605' + starText(outfitScore(l) - 0.5) : '', n ? n + (n === 1 ? ' item' : ' items') : '', (l.tags || []).join(', ')].filter(Boolean).join(' \u00b7 '))));
       })));
 
     // Right: the selected loadout
@@ -845,9 +856,9 @@
     function drawStyles() {
       const cur = l.styles && l.styles[key];
       styleRow.replaceChildren(h('span', { css: 'color:#a9afbb;align-self:center;margin-right:4px' }, 'Style for ' + item(l.items[key]).n + ':'),
-        h('button', { className: 'chip', 'aria-pressed': String(!cur), css: !cur ? 'background:#ffd84a' : '', onclick: () => { if (l.styles) delete l.styles[key]; save(); drawStyles(); render(); } }, 'Default' + (rating(l.items[key]) ? ' \u2605' + rating(l.items[key]) : '')),
+        h('button', { className: 'chip', 'aria-pressed': String(!cur), css: !cur ? 'background:#ffd84a' : '', onclick: () => { if (l.styles) delete l.styles[key]; save(); drawStyles(); render(); } }, 'Default' + (rating(l.items[key]) ? ' \u2605' + starText(rating(l.items[key])) : '')),
         ...curStyles.map(x => h('button', { className: 'chip', 'aria-pressed': String(cur === x.key), css: cur === x.key ? 'background:#ffd84a' : '', title: x.c,
-          onclick: () => { (l.styles || (l.styles = {}))[key] = x.key; save(); drawStyles(); render(); } }, x.n + (rating(x.key) ? ' \u2605' + rating(x.key) : ''))));
+          onclick: () => { (l.styles || (l.styles = {}))[key] = x.key; save(); drawStyles(); render(); } }, x.n + (rating(x.key) ? ' \u2605' + starText(rating(x.key)) : ''))));
     }
     if (curStyles.length) drawStyles();
     modal('', h('h3', {}, 'Choose ' + s.label + ' for #' + (sel + 1)), curStyles.length > 0 && styleRow,
@@ -895,7 +906,28 @@
   }
   const seasonSelect = (cur, on) => h('select', { 'aria-label': 'Season', onchange: e => on(e.target.value) },
     [['', 'Any season'], ...SEASONS.map(t => [t, t]), ['none', 'No season yet']].map(([v, t]) => h('option', { value: v, selected: v === cur }, t)));
-  function starBadge(id, styleK) { const n = styleK && rating(styleK) ? rating(styleK) : score(id); return n ? h('span', { className: 'rate' }, '\u2605' + n) : null; }
+  // Ratings are stored as 1 to 10 points and shown as 5 stars with half stars (7 points = 3.5 stars).
+  const starText = n => (n % 2 ? (n / 2).toFixed(1) : String(n / 2));
+  function starBadge(id, styleK) { const n = styleK && rating(styleK) ? rating(styleK) : score(id); return n ? h('span', { className: 'rate' }, '\u2605' + starText(Math.round(n))) : null; }
+  // Five stars you tap or slide a finger across. Each half star is one point.
+  function starInput(cur, commit) {
+    const stars = [0, 1, 2, 3, 4].map(() => { const f = h('span', { className: 'f' }, h('i', {}, '\u2605')); return { el: h('span', { className: 'star' }, h('i', {}, '\u2605'), f), f }; });
+    const label = h('span', { className: 'slabel' });
+    const wrap = h('div', { className: 'stars', role: 'slider', tabindex: '0', 'aria-label': 'Rating in stars', 'aria-valuemin': '1', 'aria-valuemax': '10' }, stars.map(x => x.el));
+    const show = v => {
+      stars.forEach((x, i) => { x.f.style.width = (Math.max(0, Math.min(2, v - 2 * i)) * 50) + '%'; });
+      label.textContent = v ? starText(v) + (v === 2 ? ' star' : ' stars') : 'Not rated';
+      wrap.setAttribute('aria-valuenow', String(v || 0)); wrap.setAttribute('aria-valuetext', label.textContent);
+    };
+    const at = e => { const b = wrap.getBoundingClientRect(); return Math.max(1, Math.min(10, Math.ceil((e.clientX - b.left) / b.width * 10))); };
+    let down = false, v = cur;
+    wrap.addEventListener('pointerdown', e => { down = true; try { wrap.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } v = at(e); show(v); e.preventDefault(); });
+    wrap.addEventListener('pointermove', e => { if (down) { v = at(e); show(v); } });
+    wrap.addEventListener('pointerup', () => { if (!down) return; down = false; commit(v); });
+    wrap.addEventListener('pointercancel', () => { down = false; v = cur; show(cur); });
+    show(cur);
+    return h('div', { className: 'srow' }, wrap, label);
+  }
   function outfitScore(l) {
     if (!l.items.outfit) return 0;
     const st = l.styles && l.styles.outfit;
@@ -907,11 +939,17 @@
       onclick: () => { const i = list.indexOf(t); if (i >= 0) list.splice(i, 1); else list.push(t); after(); } }, t);
   }
 
+  function viewer(src, name) {
+    const v = h('div', { className: 'viewer', role: 'dialog', 'aria-label': name, onclick: () => v.remove() },
+      h('img', { src, alt: name }), h('p', {}, name + '  \u00b7  tap anywhere to close'));
+    root.append(v);
+  }
+
   const RATE_KINDS = [['outfit', 'Outfits'], ['backpack', 'Back blings'], ['pickaxe', 'Pickaxes'], ['glider', 'Gliders'], ['emote', 'Emotes'], ['wrap', 'Wraps'], ['body', 'Cars']];
   function rateModal(kind) {
     let show = 'unrated', season = '', list = [], idx = 0, active = null, view = 'card', confirmReset = false;   // active: a style key, or null for the default look
     const body = h('div', {}), prog = h('span', { className: 'nums' });
-    const big = x => x.img.replace(/\/smallicon\.png$/, '/icon.png');
+    const big = x => x.img.replace(/\/smallicon\.png$/, '/featured.png');   // the full-body render, when Epic has one
     function rebuild() {
       list = sortOutfits(ownedOf([kind]), 'newest').filter(x => {
         const id = x.i.toLowerCase();
@@ -949,7 +987,7 @@
       body.replaceChildren(
         h('p', { css: 'margin:0 0 10px' }, 'Click any skin to open it and change its rating or styles.'),
         h('div', { className: 'pick', css: 'max-height:66vh' }, shown.length ? shown.map(([n, g]) => [
-          h('div', { className: 'ghead' }, n ? '\u2605 ' + n + '  \u00b7  ' + g.length : 'Not rated  \u00b7  ' + g.length),
+          h('div', { className: 'ghead' }, n ? '\u2605 ' + starText(n) + '  \u00b7  ' + g.length : 'Not rated  \u00b7  ' + g.length),
           ...g.map(x => { const id = x.i.toLowerCase(); return h('button', { className: 'tile', title: x.n, onclick: () => { view = 'card'; idx = list.indexOf(x); active = null; draw(); } },
             h('div', { className: 'pic', css: 'background:linear-gradient(160deg,' + (RARITY[x.r] || '#4a5261') + ',#1a1c22)' }, img(x), starBadge(id)),
             h('div', { className: 'tl' }, x.n)); })]) : h('p', {}, 'Nothing here. Try another filter.')));
@@ -977,18 +1015,21 @@
       const target = st ? st.key : id, cur = rating(target), seasons = data.seasons[target] || (data.seasons[target] = []);
       const inherited = st && !seasons.length ? ownTags(id) : [];
       const src = st && st.img ? st.img : big(x), pic = h('img', { src, alt: '' });
-      pic.addEventListener('error', () => { if (pic.src !== x.img) pic.src = x.img; });
+      pic.addEventListener('error', () => {
+        const icon = x.img.replace(/\/smallicon\.png$/, '/icon.png');
+        if (/featured\.png$/.test(pic.src) && icon !== x.img) pic.src = icon; else if (pic.src !== x.img) pic.src = x.img;
+      });
+      pic.addEventListener('click', () => viewer(pic.src, st ? x.n + ' (' + st.n + ')' : x.n));
       const styleTile = (key, name, imgSrc) => h('button', { className: 'stile', 'aria-pressed': String((active || null) === key), title: 'Rate the ' + name + ' look',
         onclick: () => { active = key; draw(); } },
-        h('span', { className: 'sp' }, imgSrc ? h('img', { src: imgSrc, alt: '', loading: 'lazy' }) : ''), h('span', { className: 'sn' }, name), h('span', { className: 'sr' }, (rating(key || id) ? '\u2605' + rating(key || id) : 'not rated') + (ownTags(key || id).length ? ' \u00b7 ' + ownTags(key || id).map(t => t.slice(0, 3)).join(' ') : '')));
+        h('span', { className: 'sp' }, imgSrc ? h('img', { src: imgSrc, alt: '', loading: 'lazy' }) : ''), h('span', { className: 'sn' }, name), h('span', { className: 'sr' }, (rating(key || id) ? '\u2605' + starText(rating(key || id)) : 'not rated') + (ownTags(key || id).length ? ' \u00b7 ' + ownTags(key || id).map(t => t.slice(0, 3)).join(' ') : '')));
       body.replaceChildren(h('div', { className: 'rcard' },
         h('div', { className: 'rimg', css: 'background:linear-gradient(160deg,' + (RARITY[x.r] || '#4a5261') + ',#1a1c22)' }, x.img ? pic : x.n),
         h('div', {},
           h('p', { className: 'rname' }, x.n),
           h('p', { className: 'rsub' }, [x.r.charAt(0).toUpperCase() + x.r.slice(1), x.s ? x.s + ' set' : '', x.sr].filter(Boolean).join(' \u00b7 ') + ' \u00b7 ' + (idx + 1) + ' of ' + list.length),
           h('p', { className: 'rsub', css: st ? 'color:#ffd84a;margin-bottom:6px' : 'margin-bottom:6px' }, st ? 'Rating the ' + st.n + ' style' : 'Rating the skin'),
-          h('div', { className: 'rbtns', role: 'group', 'aria-label': 'Rating' }, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n =>
-            h('button', { className: 'rbtn' + (cur === n ? ' on' : ''), 'aria-pressed': String(cur === n), onclick: () => rate(n) }, String(n)))),
+          starInput(cur, n => rate(n)),
           styles.length > 0 && [h('h2', {}, 'Styles (optional)'),
             h('div', { className: 'stiles' }, styleTile(null, 'Default', x.img), ...styles.map(y => styleTile(y.key, y.n, y.img)))],
           h('h2', {}, st ? 'Seasons for the ' + st.n + ' style' : 'Seasons for this skin'),
@@ -999,7 +1040,7 @@
             h('button', { className: 'btn', onclick: () => go(1) }, active ? 'Next skin \u2192' : 'Skip \u2192'),
             st && h('button', { className: 'btn', onclick: noStyle }, 'I don\'t have this style'),
             cur > 0 && h('button', { className: 'btn', onclick: () => { delete data.ratings[target]; save(); draw(); } }, 'Clear rating')),
-          h('p', { className: 'keys' }, 'Swipe left or right to change skins. Keys: 1 to 9 rate, and 0 means 10. Rating the skin moves to the next one. Rating a style keeps you on the same skin. With a style selected, season tags go on that style. Left and right arrows change skins. W, C, P, S and F toggle Winter, Christmas, Spring, Summer and Fall.'))));
+          h('p', { className: 'keys' }, 'Tap or slide across the stars; each half star counts. Tap the picture to see it full size. Swipe left or right below the stars to change skins. Keys 1 to 9 and 0 set half stars (5 is 2.5 stars, 0 is 5 stars). Rating the skin moves to the next one. Rating a style keeps you on the same skin. With a style selected, season tags go on that style. Left and right arrows change skins. W, C, P, S and F toggle Winter, Christmas, Spring, Summer and Fall.'))));
     }
     const onKey = ev => {
       if (!modalMount.contains(body)) { document.removeEventListener('keydown', onKey, true); return; }
@@ -1021,7 +1062,7 @@
     document.addEventListener('keydown', onKey, true);
     modalRedraw = () => { if (modalMount.contains(body)) draw(); };
     let t0 = null;
-    body.addEventListener('touchstart', e => { const t = e.touches[0]; t0 = t ? { x: t.clientX, y: t.clientY } : null; }, { passive: true });
+    body.addEventListener('touchstart', e => { const t = e.touches[0]; t0 = t && !(e.target.closest && e.target.closest('.stars')) ? { x: t.clientX, y: t.clientY } : null; }, { passive: true });
     body.addEventListener('touchend', e => {
       const t = e.changedTouches[0]; if (!t0 || !t || view !== 'card' || confirmReset) return;
       const dx = t.clientX - t0.x, dy = t.clientY - t0.y; t0 = null;
@@ -1035,7 +1076,7 @@
     modal('', h('div', { className: 'row2' }, h('h3', { css: 'margin-right:auto' }, 'Rate skins'), prog,
         h('select', { 'aria-label': 'What to rate', onchange: ev => { kind = ev.target.value; rebuild(); } }, RATE_KINDS.map(([v, t]) => h('option', { value: v, selected: v === kind }, t))),
         h('select', { 'aria-label': 'Show', onchange: ev => { show = ev.target.value; rebuild(); } },
-          [['unrated', 'Not rated yet'], ['rated', 'Rated'], ['all', 'All'], ['8', 'Rated 8 and up'], ['5', 'Rated 5 and up']].map(([v, t]) => h('option', { value: v }, t))),
+          [['unrated', 'Not rated yet'], ['rated', 'Rated'], ['all', 'All'], ['8', '4 stars and up'], ['5', '2.5 stars and up']].map(([v, t]) => h('option', { value: v }, t))),
         seasonSelect(season, v => { season = v; rebuild(); }),
         viewBtn, resetBtn,
         h('label', { className: 'ck', title: 'Show a style row on skins that have styles, and pick styles in loadouts' }, h('input', { type: 'checkbox', checked: useStyles(), onchange: ev => { put('lo.useStyles', ev.target.checked); active = null; draw(); } }), 'Styles'),
