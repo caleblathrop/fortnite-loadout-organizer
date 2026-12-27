@@ -9,6 +9,6 @@ It only reads fortnite.gg's public item list and your locker page, and the publi
 - **PC (Chrome, Edge, Firefox):** install Tampermonkey, then open
   https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
   and press Install. Tampermonkey checks this address for new versions.
-- **iPhone:** install the free Userscripts app, save `loadout-organizer.user.js` into its scripts folder, and turn the extension on for Safari.
+- **iPhone:** install the free Userscripts app, save `phone/loadout-organizer.user.js` into its scripts folder, and turn the extension on for Safari. That small starter downloads the newest organizer from this repository each time the locker page opens, so the phone updates by itself.
 
 Then open https://fortnite.gg/locker and press **Loadout organizer**.
