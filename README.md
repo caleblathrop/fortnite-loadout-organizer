@@ -1,6 +1,6 @@
 # Fortnite loadout organizer
 
-A userscript for fortnite.gg that helps plan all 200 Fortnite saved loadouts from the cosmetics in your fortnite.gg locker: rate skins and styles 1 to 10, tag seasons, fill loadouts, and sync between devices through a private gist on your own GitHub.
+A userscript for fortnite.gg that helps plan all 200 Fortnite saved loadouts from the cosmetics in your fortnite.gg locker: rate skins and styles 1 to 10, compare skins side by side to check those ratings, tag seasons, keep slots 1 to 15 for the current season (saved by year), fill loadouts, and sync between devices through a private gist on your own GitHub.
 
 It only reads fortnite.gg's public item list and your locker page, and the public cosmetics catalog at fortnite-api.com. It never asks for an Epic password and never changes your Epic or fortnite.gg account.
 
