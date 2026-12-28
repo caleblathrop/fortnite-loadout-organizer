@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      4.4
+// @version      4.5
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -64,7 +64,7 @@
   else (async () => {
     try {
       if (typeof GM === 'undefined' || !GM.getValue) throw new Error('this script manager has neither GM_getValue nor GM.getValue');
-      const keys = GM.listValues ? await GM.listValues() : ['lo.data', 'lo.rev', 'lo.owned', 'lo.catalog', 'lo.sync', 'lo.syncLast', 'lo.new', 'lo.autoAdd', 'lo.autoCheck', 'lo.useStyles', 'lo.myLockerId', 'lo.want', 'lo.quiet'];
+      const keys = GM.listValues ? await GM.listValues() : ['lo.data', 'lo.rev', 'lo.syncWait', 'lo.owned', 'lo.catalog', 'lo.sync', 'lo.syncLast', 'lo.new', 'lo.autoAdd', 'lo.autoCheck', 'lo.useStyles', 'lo.myLockerId', 'lo.want', 'lo.quiet'];
       for (const k of keys) { const v = await GM.getValue(k); if (v != null) CACHE[k] = v; }
     } catch (e) { showStartError(e); return; }
     start();
@@ -394,6 +394,21 @@
   const SYNC_FILE = 'fortnite-loadout-organizer.json';
   let syncCfg = get('lo.sync', null);          // { token, gist, login }
   let syncState = { busy: false, last: get('lo.syncLast', 0), err: '' }, syncAgain = false, pushTimer = null, syncRun = 0;
+  // GitHub allows about 500 saves an hour. While you're busy, changes go out together at most once a minute, and right away
+  // when you leave the page. If GitHub still asks for a break, syncWait holds when it's over.
+  const PUSH_GAP = 60000, PUSH_SOON = 4000;
+  let lastPush = 0, sendNow = false, syncWait = get('lo.syncWait', 0), waits = 0;
+  const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const waitText = () => 'GitHub asked for a break after a lot of syncing. Everything is saved on this device, and it tries again by itself after ' + clock(syncWait) + '.';
+  const waiting = () => syncWait > Date.now();
+  // Reads GitHub's answer when it says no. Returns the time to try again, or 0 when it isn't about too many requests.
+  function breakUntil(x, j) {
+    const head = n => { const m = new RegExp('^' + n + ':\\s*(\\S+)', 'im').exec(x.responseHeaders || ''); return m ? +m[1] : NaN; };
+    const after = head('retry-after'), left = head('x-ratelimit-remaining'), reset = head('x-ratelimit-reset');
+    if (x.status !== 429 && !(x.status === 403 && (after > 0 || left === 0 || /rate limit|abuse/i.test(j && j.message || '')))) return 0;
+    const ms = after > 0 ? after * 1000 : left === 0 && reset > 0 ? reset * 1000 - Date.now() : 120000 * Math.pow(2, waits);
+    return Date.now() + Math.max(60000, Math.min(ms, 3600000));
+  }
   function gh(method, path, body) {
     return new Promise((resolve, reject) => gmXhr({
       method, url: /^https:/.test(path) ? path : 'https://api.github.com' + path, timeout: 60000, anonymous: true,
@@ -404,7 +419,12 @@
       onload: x => {
         let j = null; try { j = x.responseText ? JSON.parse(x.responseText) : null; } catch (e) { j = x.responseText; }
         if (x.status >= 200 && x.status < 300) resolve(j);
-        else { const e = new Error(x.status === 401 ? 'GitHub did not accept the token' : x.status === 404 ? 'not found' : x.status === 403 ? 'GitHub refused (check that the token has the gist permission)' : 'GitHub error ' + x.status); e.status = x.status; reject(e); }
+        else {
+          const until = breakUntil(x, j), why = j && j.message ? ': ' + String(j.message).slice(0, 140) : '';
+          if (until) { syncWait = until; waits = Math.min(waits + 1, 5); put('lo.syncWait', syncWait); }
+          const e = new Error(until ? waitText() : x.status === 401 ? 'GitHub did not accept the token' : x.status === 404 ? 'not found' : x.status === 403 ? 'GitHub refused' + (why || ' (check that the token has the gist permission)') : x.status >= 500 ? 'GitHub is having trouble right now (' + x.status + '). It tries again by itself' : 'GitHub error ' + x.status + why);
+          e.status = x.status; reject(e);
+        }
       },
       onerror: () => reject(new Error('could not reach GitHub')), ontimeout: () => reject(new Error('GitHub timed out'))
     }));
@@ -436,6 +456,7 @@
   // Merges what the other device saved, then saves back anything this device has that is newer.
   async function syncNow(forcePush) {
     if (!syncCfg || !syncCfg.gist) return;
+    if (waiting()) { syncState.err = waitText(); topOnly(); return; }
     // A phone can cut a request off without a word when you leave the page. After 100 seconds it counts as lost.
     if (syncState.busy && Date.now() - syncState.at < 1e5) { syncAgain = true; return; }
     const run = ++syncRun; syncState.busy = true; syncState.at = Date.now(); syncState.err = ''; topOnly();
@@ -461,7 +482,11 @@
         gmSet('lo.owned', JSON.stringify(owned)); ownedSet = new Set(owned.ids); changed = true;
         if (!catalog) { try { await loadCatalog(false); } catch (e) { /* the app shows its own catalog error */ } }
       } else if (owned && owned.updated && (!ro || owned.updated > ro.updated)) needPush = true;
-      if (needPush) await gh('PATCH', '/gists/' + syncCfg.gist, { files: { [SYNC_FILE]: { content: payload() } } });
+      if (needPush && (forcePush || sendNow || !remote || Date.now() - lastPush >= PUSH_GAP)) {
+        sendNow = false; lastPush = Date.now();
+        await gh('PATCH', '/gists/' + syncCfg.gist, { files: { [SYNC_FILE]: { content: payload() } } });
+      } else { sendNow = false; if (needPush) schedulePush(); }
+      waits = 0;
       syncState.last = Date.now(); put('lo.syncLast', syncState.last);
       if (changed && open) render();
       if (changed && modalMount.firstChild && typeof modalRedraw === 'function') modalRedraw();
@@ -471,7 +496,7 @@
     if (syncAgain) { syncAgain = false; return syncNow(false); }
     topOnly();
   }
-  function schedulePush() { if (!syncCfg) return; clearTimeout(pushTimer); pushTimer = setTimeout(() => { pushTimer = null; syncNow(false); }, 2500); }
+  function schedulePush() { if (!syncCfg) return; clearTimeout(pushTimer); pushTimer = setTimeout(() => { pushTimer = null; syncNow(false); }, Math.max(PUSH_SOON, lastPush + PUSH_GAP - Date.now())); }
   afterSave = schedulePush; onOwnedSaved = schedulePush;
   let modalRedraw = null;
   // Coming back to this tab: pick up what another tab on this device saved meanwhile.
@@ -485,12 +510,13 @@
   }
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState === 'visible') { await otherTab(); if (syncCfg) syncNow(false); }
-    else if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; syncNow(false); }   // leaving right after a change: send it now
+    else if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; sendNow = true; syncNow(false); }   // leaving right after a change: send it now
   });
   setInterval(() => { if (document.visibilityState === 'visible' && syncCfg && !(syncState.busy && Date.now() - syncState.at < 1e5)) syncNow(false); }, 60000);
   function syncLabel() {
     if (!syncCfg) return 'Sync phone & PC';
     if (syncState.busy) return 'Syncing...';
+    if (waiting()) return 'Sync paused';
     if (syncState.err) return 'Sync problem';
     return syncState.last ? 'Synced ' + ago(new Date(syncState.last).toISOString()) : 'Sync';
   }
@@ -498,10 +524,10 @@
     if (syncCfg) {
       modal('small', h('h3', {}, 'Sync phone & PC'),
         h('p', {}, 'Connected to GitHub as ' + (syncCfg.login || 'you') + '. Ratings, season tags, hidden styles, loadouts and your locker list are kept in one private gist, and every device you connect with a token merges into it. When the same thing was changed on two devices, the newer change wins.'),
-        syncState.err && h('div', { className: 'note bad', css: 'margin:0' }, 'Last sync failed: ' + syncState.err),
+        waiting() ? h('div', { className: 'note', css: 'margin:0', 'data-wait': '1' }, waitText()) : syncState.err && h('div', { className: 'note bad', css: 'margin:0' }, 'Last sync failed: ' + syncState.err),
         h('p', {}, syncState.last ? 'Last synced ' + ago(new Date(syncState.last).toISOString()) + '.' : 'Not synced yet.'),
         h('div', { className: 'row2' },
-          h('button', { className: 'btn main', onclick: async () => { closeModal(); await syncNow(true); status(syncState.err ? 'Sync failed: ' + syncState.err : 'Synced.', !!syncState.err); } }, 'Sync now'),
+          h('button', { className: 'btn main', onclick: async () => { closeModal(); await syncNow(true); status(waiting() ? waitText() : syncState.err ? 'Sync failed: ' + syncState.err : 'Synced.', !!syncState.err && !waiting()); } }, 'Sync now'),
           h('button', { className: 'btn', onclick: () => { closeModal(); disconnectSync(); status('This device is no longer syncing. Your data here and in the gist is unchanged.'); } }, 'Stop syncing on this device'),
           h('button', { className: 'btn', onclick: closeModal }, 'Close')),
         h('p', { css: 'font-size:12.5px' }, 'To cut off access completely, delete the token on GitHub under Settings, Developer settings, Personal access tokens.'));
