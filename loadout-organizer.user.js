@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      3.1
+// @version      3.2
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -110,10 +110,11 @@
   data.ratings = data.ratings || {};      // item id -> 1..10
   data.seasons = data.seasons || {};      // item id -> ['Winter', ...]
   const SEASONS = ['Winter', 'Christmas', 'Spring', 'Summer', 'Fall'];
-  const SEASON_COLOR = { Winter: '#7cc4f2', Christmas: '#e05a5a', Spring: '#7fd27f', Summer: '#f5c04a', Fall: '#e08a3c' };
+  const SEASON_COLOR = { Winter: '#7cc4f2', Christmas: '#f07b7b', Spring: '#7fd27f', Summer: '#f5c04a', Fall: '#e08a3c' };
   const rating = id => data.ratings[id] || 0;
   // A loadout with no tags picks up the seasons you gave its outfit.
   data.noStyle = data.noStyle || {};      // style keys you said you don't have
+  data.skipped = data.skipped || {};      // item id -> when you skipped it while rating
   data.duels = data.duels || {};          // 'a~b' -> which one you picked
   data.archive = data.archive || {};      // 'Winter 2027' -> { season, year, saved, loadouts }
   data.seasonal = data.seasonal || null;  // { season, year, skip }: what slots 1 to 15 hold now
@@ -122,15 +123,19 @@
   const nice = t => /^[^a-z]*$/.test(t) ? t.toLowerCase().replace(/(^|[\s\-/(])\S/g, m => m.toUpperCase()) : t;
   const styleKey = (id, c, t) => id + '|' + String(c).toLowerCase() + ':' + String(t).toLowerCase();
   // Styles can be turned off. With them off, everything works on the base skin only.
-  const useStyles = () => get('lo.useStyles', true);
+  let stylesOn = get('lo.useStyles', true);
+  const useStyles = () => stylesOn;
+  const setUseStyles = on => { stylesOn = on; put('lo.useStyles', on); };
+  const NONE = [], styleCache = new WeakMap();   // built once per catalog entry
   function stylesOf(id) {
-    if (!useStyles()) return [];
-    const it = item(id); if (!it || !it.v) return [];
-    return it.v.flatMap(ch => ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.c), n: nice(o.n), img: o.im ? (/^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im) : '' })))
-      .filter(x => !data.noStyle[x.key]);
+    if (!stylesOn) return NONE;
+    const it = item(id); if (!it || !it.v) return NONE;
+    let all = styleCache.get(it);
+    if (!all) styleCache.set(it, all = it.v.flatMap(ch => ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.c), n: nice(o.n), img: o.im ? (/^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im) : '' }))));
+    return all.some(x => data.noStyle[x.key]) ? all.filter(x => !data.noStyle[x.key]) : all;
   }
   const styleById = (id, key) => stylesOf(id).find(x => x.key === key) || null;
-  const score = id => Math.max(rating(id), ...stylesOf(id).map(x => rating(x.key)));
+  const score = id => { let n = rating(id); for (const x of stylesOf(id)) n = Math.max(n, rating(x.key)); return n; };
   // Season tags. A style can have its own tags; a style with none uses the skin's tags.
   const ownTags = k => data.seasons[k] || [];
   const tagsOf = (id, styleK) => styleK && ownTags(styleK).length ? ownTags(styleK) : ownTags(id);
@@ -162,6 +167,7 @@
     for (const k in data.seasons) if ((data.seasons[k] || []).length) f['s:' + k] = [...data.seasons[k]].sort().join(',');
     for (const k in data.noStyle) f['n:' + k] = '1';
     for (const k in data.duels) f['d:' + k] = data.duels[k];
+    for (const k in data.skipped) f['k:' + k] = String(data.skipped[k]);
     if (data.seasonal) f['g:seasonal'] = JSON.stringify([data.seasonal.season, data.seasonal.year, data.seasonal.skip || '']);
     for (const k in data.archive) { const a = data.archive[k]; f['a:' + k] = JSON.stringify([a.season, a.year, a.saved, a.loadouts.map(l => ({ name: l.name || '', tags: l.tags || [], items: sortObj(l.items), styles: sortObj(l.styles) }))]); }
     data.loadouts.forEach((l, i) => {
@@ -175,6 +181,7 @@
     if (t === 'r') { if (v == null) delete data.ratings[id]; else data.ratings[id] = Math.max(1, Math.min(10, Math.round(+v))); }
     else if (t === 's') { if (v == null) delete data.seasons[id]; else data.seasons[id] = v.split(',').filter(x => SEASONS.includes(x)); }
     else if (t === 'n') { if (v == null) delete data.noStyle[id]; else data.noStyle[id] = true; }
+    else if (t === 'k') { if (v == null) delete data.skipped[id]; else if (+v > 0) data.skipped[id] = +v; }
     else if (t === 'd') { if (v == null) delete data.duels[id]; else if (/^k?[012]$/.test(v)) data.duels[id] = v; }
     else if (t === 'g') { if (v == null) data.seasonal = null; else try { const [season, year, skip] = JSON.parse(v); if (SEASONS.includes(season)) data.seasonal = { season, year: +year, skip: String(skip || '') }; } catch (e) { /* skip */ } }
     else if (t === 'a') { if (v == null) delete data.archive[id]; else try { const [season, year, saved, ls] = JSON.parse(v); if (Array.isArray(ls)) data.archive[id] = { season, year, saved, loadouts: ls }; } catch (e) { /* skip */ } }
@@ -375,11 +382,12 @@
     await syncNow(true);
   }
   function disconnectSync() { gmDel('lo.sync'); syncCfg = null; syncState.err = ''; render(); }
+  const topOnly = () => { if (open && shell && !menuOpen) renderTop(); };
   // Merges what the other device saved, then saves back anything this device has that is newer.
   async function syncNow(forcePush) {
     if (!syncCfg || !syncCfg.gist) return;
     if (syncState.busy) { syncAgain = true; return; }
-    syncState.busy = true; syncState.err = ''; if (open) render();
+    syncState.busy = true; syncState.err = ''; topOnly();
     try {
       let remote = null;
       try {
@@ -409,12 +417,12 @@
       } else if (owned && owned.updated && (!ro || owned.updated > ro.updated)) needPush = true;
       if (needPush) await gh('PATCH', '/gists/' + syncCfg.gist, { files: { [SYNC_FILE]: { content: payload() } } });
       syncState.last = Date.now(); put('lo.syncLast', syncState.last);
-      if (changed && open && !modalMount.firstChild) render();
+      if (changed && open) render();
       if (changed && modalMount.firstChild && typeof modalRedraw === 'function') modalRedraw();
     } catch (e) { syncState.err = e.message; }
     syncState.busy = false;
     if (syncAgain) { syncAgain = false; return syncNow(false); }
-    if (open) render();
+    topOnly();
   }
   function schedulePush() { if (!syncCfg) return; clearTimeout(pushTimer); pushTimer = setTimeout(() => syncNow(false), 2500); }
   afterSave = schedulePush; onOwnedSaved = schedulePush;
@@ -474,108 +482,163 @@
   const host = document.createElement('div');
   const root = host.attachShadow({ mode: 'open' });
   const CSS = `
-  :host{all:initial}*{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-  button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}
-  :focus-visible{outline:2px solid #ffd84a;outline-offset:2px}
-  .launch{position:fixed;right:20px;bottom:20px;z-index:2147483646;background:#ffd84a;color:#17181d;font-weight:700;font-size:15px;padding:12px 18px;border-radius:8px;box-shadow:0 6px 22px #0009}
-  .app{position:fixed;inset:0;z-index:2147483646;background:#14161b;color:#eceef2;font-size:14px;line-height:1.4;display:grid;grid-template-rows:auto 1fr}
-  .top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 18px;border-bottom:1px solid #2b2f38}
-  h1{font-size:19px;margin:0}.nums{color:#a9afbb;font-variant-numeric:tabular-nums}.nums b{color:#fff}.grow{flex:1}
-  .btn{background:#262a33;border-radius:6px;padding:7px 12px;font-weight:600}.btn:hover{background:#333844}.btn.main{background:#ffd84a;color:#17181d}.btn:disabled{opacity:.45;cursor:default}
-  .note{margin:0 18px;padding:9px 13px;border-radius:6px;background:#1d3427;color:#c5f0d3}.note.bad{background:#43211f;color:#ffd3cd}.note{margin-bottom:8px}.newbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#2b2a1a;color:#ffe9a0}
-  .new{position:absolute;top:4px;left:4px;background:#ffd84a;color:#17181d;font-size:10px;font-weight:800;border-radius:3px;padding:1px 5px}
-  .cols{display:grid;grid-template-columns:330px 1fr;min-height:0}
-  .side{border-right:1px solid #2b2f38;display:flex;flex-direction:column;min-height:0}
-  .side .tools{padding:10px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #2b2f38}
-  input[type=search],input[type=text],input[type=number],select{background:#1e2129;border:1px solid #343945;border-radius:6px;padding:7px 9px}
-  .side input[type=search]{flex:1;min-width:120px}
-  .list{overflow:auto;flex:1}
-  .row{display:flex;gap:9px;align-items:center;width:100%;text-align:left;padding:6px 10px;border-bottom:1px solid #1f2229}
-  .row:hover{background:#1c1f26}.row[aria-current=true]{background:#2a2f3a}
-  .num{width:34px;color:#8a909c;font-variant-numeric:tabular-nums;font-size:12px}
-  .thumb{width:38px;height:38px;border-radius:5px;flex:none;background:#262a33;overflow:hidden}.thumb img{width:100%;height:100%;object-fit:cover}
-  .rn{flex:1;min-width:0}.rn b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
-  .rn span{font-size:12px;color:#8a909c}.empty .rn b{color:#6c727e;font-weight:400}
-  .warn{color:#ffb4aa}
-  .ed{overflow:auto;padding:16px 22px 60px}
-  .head{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.head input[type=text]{font-size:17px;font-weight:700;min-width:240px}
-  .tags input{width:100%;max-width:520px;margin-top:4px}
-  h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:#a9afbb;margin:20px 0 8px}
-  .tiles{display:flex;flex-wrap:wrap;gap:10px}
-  .tile{width:104px;border-radius:8px;background:#1e2129;border:2px solid #2b2f38;text-align:left;overflow:hidden}
-  @media(hover:hover){.tile:hover{border-color:#ffd84a}button.dp:hover{outline:3px solid #ffd84a}}
-  .pic,.rimg,.dp{grid-template:100%/100%}.pic>*,.rimg>*,.dp>*{min-width:0;min-height:0}.pic>span:not([class]){justify-self:center}
-  .pic{height:84px;position:relative;display:grid;place-items:center;color:#59606e;font-size:26px}
-  .pic img{width:100%;height:100%;object-fit:contain}
-  .tl{padding:5px 7px;font-size:11.5px;line-height:1.25;min-height:42px}.tl small{display:block;color:#8a909c;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em}
-  .rate{position:absolute;bottom:4px;left:4px;background:#000c;color:#ffd84a;font-size:11px;font-weight:800;border-radius:3px;padding:1px 5px}
-  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-  .chip{border-radius:14px;padding:5px 12px;background:#262a33;font-weight:600;font-size:12.5px;color:#c9ced8}.chip:hover{background:#333844}
-  .chip[aria-pressed=true]{color:#17181d}
-  .rcard{display:grid;grid-template-columns:280px 1fr;gap:20px;align-items:start}
-  .rimg{width:280px;height:280px;border-radius:10px;overflow:hidden;display:grid;place-items:center;position:relative}.rimg img{width:100%;height:100%;object-fit:contain}
-  .rname{font-size:22px;font-weight:800;margin:0}.rsub{color:#a9afbb;margin:2px 0 14px}
-  .ghead{grid-column:1/-1;font-weight:800;color:#ffd84a;margin:8px 0 0;font-size:14px}
-  .stiles{display:flex;flex-wrap:wrap;gap:8px}
-  .stile{width:92px;border-radius:8px;background:#1e2129;border:2px solid #2b2f38;text-align:left;overflow:hidden;padding:0}.stile:hover{border-color:#5a6070}
-  .stile[aria-pressed=true]{border-color:#ffd84a}
-  .stile .sp{display:block;height:64px;background:#262a33}.stile .sp img{width:100%;height:100%;object-fit:contain}
-  .stile .sn{display:block;padding:3px 6px 0;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .stile .sr{display:block;padding:0 6px 4px;font-size:11px;color:#ffd84a}
-  .srow{display:flex;align-items:center;gap:12px;margin:2px 0 8px;flex-wrap:wrap}
-  .stars{display:flex;gap:2px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer;width:max-content;-webkit-tap-highlight-color:transparent}
-  .stars:focus-visible{outline:2px solid #ffd84a;outline-offset:4px;border-radius:6px}
-  .star{position:relative;font-size:46px;line-height:1;width:1em;height:1em;color:#3a404d}
-  .star i{display:block;width:1em;text-align:center;font-style:normal}
-  .star .f{position:absolute;left:0;top:0;height:100%;overflow:hidden;color:#ffd84a}
-  .slabel{font-weight:800;font-size:18px;color:#ffd84a;min-width:5.5em}
-  .rimg img{cursor:zoom-in}
-  .viewer{position:fixed;inset:0;z-index:2147483647;background:rgba(8,9,12,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
-  .viewer img{max-width:100%;max-height:calc(100% - 40px);object-fit:contain}.viewer p{color:#a9afbb;margin:10px 0 0;font-size:13px}
-  .box.scroll{overflow:auto}.box.scroll>*{flex:none}
-  .dq{font-size:18px;font-weight:700;color:#eceef2;text-align:center;margin:4px 0 10px}
-  .duel{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:760px;margin:0 auto}
-  .dc{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;min-width:0}.dc b{overflow-wrap:anywhere}.dc small{color:#a9afbb}
-  .dp{width:100%;height:min(46vh,380px);border-radius:10px;overflow:hidden;display:grid;place-items:center;-webkit-tap-highlight-color:transparent}.dp img{width:100%;height:100%;min-height:0;object-fit:contain;-webkit-user-drag:none}
-  button.dp:active{outline:3px solid #ffd84a}.dz{color:#a9afbb;font-size:12.5px;padding:4px 8px;text-decoration:underline}
-  .bar{height:6px;border-radius:3px;background:#262a33;overflow:hidden;margin:12px auto 6px;max-width:760px}.bar i{display:block;height:100%;background:#ffd84a}
-  .pool{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #2b2f38}.pool .st{flex:1 1 170px;display:flex;flex-direction:column}.pool small{color:#a9afbb}
-  .dc select{max-width:100%}
+  :host{all:initial;--bg:#14161b;--panel:#1b1e25;--card:#20242d;--line:#2d323d;--btn:#2a2f3a;--btn2:#363c49;--text:#eceef2;--soft:#b4bac6;--dim:#949baa;--gold:#ffd84a;--ink:#17181d;--top:2147483646}
+  *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-tap-highlight-color:transparent}
+  button,input,select,textarea{font:inherit;color:inherit;margin:0}
+  button{cursor:pointer;border:0;background:none;padding:0;touch-action:manipulation}button:disabled{cursor:default}
+  :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+  h1,h3,p{margin:0}h1{font-size:18px;white-space:nowrap}
+  h2{font-size:12.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--soft);margin:22px 0 9px}
+  .ic{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .launch{position:fixed;right:20px;bottom:20px;z-index:var(--top);background:var(--gold);color:var(--ink);font-weight:700;font-size:15px;padding:13px 19px;border-radius:10px;box-shadow:0 6px 22px #0009}
+
+  .btn{background:var(--btn);border-radius:8px;padding:8px 13px;font-weight:600;line-height:20px;white-space:nowrap;transition:background .12s}
+  .btn.main{background:var(--gold);color:var(--ink)}.btn.warnb{background:#4a2421;color:#ffd3cd}.btn:disabled{opacity:.42}.btn.x{padding:8px;flex:none}
+  .btn:active{transform:scale(.97)}
+  .chip{border-radius:16px;padding:5px 13px;background:var(--btn);font-weight:600;font-size:13px;color:#d0d5df;white-space:nowrap}.chip[aria-pressed=true]{color:var(--ink)}
+  .chips{display:flex;flex-wrap:wrap;gap:7px}
+  input[type=search],input[type=text],input[type=number],input[type=password],select,textarea{background:var(--card);border:1px solid #3a404d;border-radius:8px;padding:8px 10px;min-width:0}
+  input::placeholder,textarea::placeholder{color:#858c9a}
+  input[type=checkbox],input[type=radio]{accent-color:var(--gold);width:17px;height:17px;flex:none}
+  textarea{width:100%;height:220px;resize:vertical;overscroll-behavior:contain}
+  label.ck{display:flex;gap:9px;align-items:center;color:#ced3dd;cursor:pointer}
+  .row2{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.grow{flex:1 1 200px}
+
+  .app{position:fixed;inset:0;z-index:var(--top);background:var(--bg);color:var(--text);font-size:14px;line-height:1.4;display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr)}
+  .top{display:flex;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
+  .who{display:flex;align-items:baseline;gap:12px;flex:1;min-width:0}
+  .nums{color:var(--soft);font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nums b{color:#fff}
+  .more{position:relative}.shade{position:fixed;inset:0;z-index:4}
+  .menu{position:absolute;right:0;top:calc(100% + 6px);z-index:5;background:#262b35;border:1px solid #3a404d;border-radius:12px;padding:6px;min-width:190px;box-shadow:0 14px 40px #000a;display:grid}
+  .menu button{text-align:left;padding:10px 13px;border-radius:8px;font-weight:600;font-size:14px}.menu button:disabled{opacity:.42}
+  .note{padding:9px 13px;border-radius:10px;background:#1f3a2a;color:#c9f2d6}.note.bad{background:#4a2421;color:#ffd9d3}
+  .newbar{margin:10px 16px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#2c2a1b;color:#ffe9a0}.newbar span{flex:1 1 auto}
+  .newbar+.newbar{margin-top:6px}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:2147483647;max-width:min(560px,calc(100vw - 24px));width:max-content;font-size:14px;line-height:1.4;box-shadow:0 10px 34px #000b;cursor:pointer;animation:rise .18s ease-out}
+  @keyframes rise{from{opacity:0;transform:translate(-50%,10px)}}
+
+  .cols{display:grid;grid-template-columns:340px minmax(0,1fr);min-height:0;position:relative;overflow:hidden}.cols.one{display:block;overflow:auto}
+  .side{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+  .tools{padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:7px;border-bottom:1px solid var(--line)}.tools input,.tools .wide{grid-column:1/-1}
+  .list{overflow:auto;flex:1;overscroll-behavior:contain;contain:strict}
+  .row{display:flex;gap:11px;align-items:center;width:100%;text-align:left;padding:7px 12px;border-bottom:1px solid #20232b;contain:layout paint style}
+  .row[aria-current=true]{background:#2b303c;box-shadow:inset 3px 0 var(--gold)}
+  .num{width:36px;flex:none;color:var(--dim);font-variant-numeric:tabular-nums;font-size:12.5px}
+  .thumb{width:42px;height:42px;border-radius:8px;flex:none;background:var(--btn);overflow:hidden}.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .rn{flex:1;min-width:0}.rn b,.rn span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rn b{font-weight:600}
+  .rn span{font-size:12.5px;color:var(--dim)}.empty .rn b{color:#7d8492;font-weight:400}.rn .warn{color:#ffb4aa}
+  .none{padding:34px 16px;text-align:center;color:var(--dim)}
+
+  .ed{overflow:auto;overscroll-behavior:contain;contain:layout paint}
+  .head{position:sticky;top:0;z-index:2;background:var(--bg);display:flex;gap:9px;align-items:center;padding:12px 22px}
+  .head .num{width:auto;font-size:15px}.head input[type=text]{flex:0 1 420px;font-size:17px;font-weight:700}
+  .edbody{display:grid;grid-template-columns:minmax(0,1fr);gap:0 28px;padding:2px 22px 50px}
+  .acts{margin-top:10px}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:10px;max-width:980px}
+  .tile{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;border-radius:10px;background:var(--card);border:2px solid var(--line);text-align:left;overflow:hidden;min-width:0}
+  .tile.match{border-color:#5fd08a}.tile.gone{border-color:#9c4a42}
+  .pic{height:92px;flex:none;position:relative;display:grid;grid-template:100%/100%;place-items:center;color:#59606e;font-size:26px}
+  .pic>*{min-width:0;min-height:0}.pic img{width:100%;height:100%;object-fit:contain;display:block}.pic>span:not([class]){text-align:center}
+  .tl{display:block;padding:6px 8px 7px;font-size:12px;line-height:1.3;min-height:46px}.tl small{display:block;color:var(--dim);font-size:10.5px;text-transform:uppercase;letter-spacing:.04em}
+  .nm{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+  .rate,.badge,.new{position:absolute;font-size:11px;font-weight:800;border-radius:5px;padding:1px 6px;background:#000c;color:var(--gold);line-height:1.5}
+  .rate{bottom:5px;left:5px}.badge{top:5px;right:5px}.new{top:5px;left:5px;background:var(--gold);color:var(--ink);font-size:10px}
+  .hero{display:none}
+  .hpic,.rimg,.dp{display:grid;grid-template:100%/100%;place-items:center;overflow:hidden;border-radius:14px;width:100%}
+  .hpic img,.rimg img,.dp img{width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;display:block;-webkit-user-drag:none}
+  .hinfo{display:grid;gap:7px;justify-items:start}.hinfo b{font-size:18px}.hinfo small{color:var(--dim);font-size:13px}.hinfo small:empty{display:none}
+  .start{max-width:640px;margin:34px auto;padding:0 20px}.start h2{font-size:18px;color:#fff;text-transform:none;letter-spacing:0}.start li{margin:8px 0;color:#ced3dd}.start p{color:var(--soft);margin-top:10px}
+
+  .srow{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+  .stars{display:flex;gap:2px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer;width:max-content}
+  .stars:focus-visible{outline-offset:4px;border-radius:6px}
+  .star{position:relative;font-size:46px;line-height:1;width:1em;height:1em;color:#414856}.star i{display:block;width:1em;text-align:center;font-style:normal}
+  .star .f{position:absolute;left:0;top:0;height:100%;overflow:hidden;color:var(--gold)}
+  .slabel{font-weight:800;font-size:17px;color:var(--gold);min-width:5em}.hero .star{font-size:34px}.hero .slabel{font-size:14px}
+
+  .modal{position:fixed;inset:0;background:#000b;display:grid;grid-template-rows:minmax(0,1fr);place-items:center;z-index:2147483647;padding:20px;color:var(--text);font-size:14px;line-height:1.45}
+  .box{background:var(--panel);border-radius:14px;padding:0 20px 20px;width:min(1040px,100%);max-height:100%;display:flex;flex-direction:column;gap:11px;box-shadow:0 24px 70px #000b;outline:0;overflow:auto;overscroll-behavior:contain}
+  .box.small{width:min(540px,100%)}.box.ratebox{width:min(900px,100%)}.box>*{flex:none}.box p{color:var(--soft)}.box h2{margin:14px 0 0}
+  .mh{position:sticky;top:0;z-index:3;background:var(--panel);display:flex;align-items:center;gap:8px;padding:14px 0 10px}.mh h3{flex:1;min-width:0;font-size:18px;line-height:1.3}
+  .pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));grid-auto-rows:max-content;gap:10px}
+  .ghead{grid-column:1/-1;font-weight:800;color:var(--gold);margin:8px 0 0;font-size:15px}
+  .filters{display:flex;gap:8px}.foot{border-top:1px solid var(--line);padding-top:12px;justify-content:space-between}
+  .rcard{display:grid;grid-template-columns:minmax(240px,340px) minmax(0,1fr);gap:24px;align-items:start}
+  .rimg{height:400px;position:relative;cursor:zoom-in}
+  .rname{font-size:23px;font-weight:800;line-height:1.25;color:var(--text)!important}.rsub{margin:3px 0 0;color:var(--dim)!important}.rsub.hot{color:var(--gold)!important}.rcard .srow{margin:10px 0 4px}
+  .rcard h2{margin:18px 0 8px}.rcard .chips+.row2{margin-top:16px}.keys{color:var(--dim)!important;font-size:12.5px;margin-top:14px}
+  .stiles{display:flex;flex-wrap:wrap;gap:9px}
+  .stile{width:96px;border-radius:10px;background:var(--card);border:2px solid var(--line);text-align:left;overflow:hidden}.stile[aria-pressed=true]{border-color:var(--gold)}
+  .stile span{display:block}.stile .sp{height:68px;background:var(--btn)}.stile .sp img{width:100%;height:100%;object-fit:contain}
+  .stile .sn{padding:4px 7px 0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stile .sr{padding:0 7px 5px;font-size:11.5px;color:var(--gold)}
+  .viewer{position:fixed;inset:0;z-index:2147483647;background:rgba(8,9,12,.95);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
+  .viewer img{max-width:100%;max-height:calc(100% - 40px);width:min(100%,900px);object-fit:contain;min-height:0}.viewer p{color:var(--soft);margin-top:10px;font-size:13.5px}
+
+  .dq{font-size:19px;font-weight:700;color:var(--text)!important;text-align:center;margin-bottom:10px}
+  .duel{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:820px;margin:0 auto}
+  .dc{display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;min-width:0}.dc b{font-size:15px;line-height:1.3;overflow-wrap:anywhere}.dc small{color:var(--dim)}.dc select{max-width:100%}
+  .dp{height:min(50vh,420px);outline:3px solid transparent;transition:outline-color .1s,transform .1s}button.dp:active{outline-color:var(--gold);transform:scale(.985)}
+  .dz{color:var(--soft);font-size:13px;padding:4px 10px;text-decoration:underline}
+  .bar{height:6px;border-radius:3px;background:var(--btn);overflow:hidden;margin:14px auto 8px;max-width:820px}.bar i{display:block;height:100%;background:var(--gold)}
+  .pool,.sug{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}.sug{flex-wrap:nowrap;gap:11px}
+  .pool .st,.sug .st{flex:1 1 170px;min-width:0;display:flex;flex-direction:column}.pool b,.sug b{font-size:15px}.pool small,.sug small{color:var(--dim);font-size:12.5px}
   .sets{display:flex;flex-wrap:wrap;gap:8px}
-  .sug{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #2b2f38}.sug .st{flex:1;display:flex;flex-direction:column;min-width:0}.sug small{color:#a9afbb}.sug input{width:20px;height:20px;flex:none}
-  .rbtns{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
-  .rbtn{width:44px;height:44px;border-radius:8px;background:#262a33;font-weight:800;font-size:17px}.rbtn:hover{background:#3a404d}.rbtn.on{background:#ffd84a;color:#17181d}
-  .keys{color:#8a909c;font-size:12.5px;margin-top:10px}
-  .btn.warnb{background:#43211f;color:#ffd3cd}
-  .badge{position:absolute;top:4px;right:4px;background:#000c;color:#ffd84a;font-size:10.5px;font-weight:700;border-radius:3px;padding:1px 5px}
-  .modal{position:fixed;inset:0;background:#000b;display:grid;place-items:center;z-index:2147483647;padding:18px;color:#eceef2;font-size:14px;line-height:1.4}
-  .box{background:#1b1e25;border-radius:10px;padding:18px;width:min(980px,100%);max-height:92vh;display:flex;flex-direction:column;gap:10px}
-  .box.small{width:min(520px,100%)}.box h3{margin:0;font-size:17px}.box p{margin:0;color:#b9bfca}
-  .pick{overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));grid-auto-rows:max-content;align-content:start;gap:9px;padding:2px;flex:1 1 auto;min-height:0}
-  .pick .tile{width:auto;min-height:128px}.match{border-color:#5fd08a}
-  textarea{width:100%;height:220px;background:#1e2129;border:1px solid #343945;border-radius:6px;padding:8px}
-  .row2{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-  label.ck{display:flex;gap:6px;align-items:center;color:#c9ced8}
-  .stat{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
-  .stat div{background:#1e2129;border-radius:6px;padding:8px 10px;font-size:12.5px;color:#a9afbb}.stat b{display:block;color:#fff;font-size:16px}
-  .start{max-width:640px;margin:40px auto;padding:0 20px}.start h2{font-size:18px;color:#fff;text-transform:none;letter-spacing:0}
-  .start li{margin:6px 0;color:#c9ced8}
-  @media(max-width:760px){.cols{grid-template-columns:1fr}.side{max-height:40vh}}
-  @media(max-width:700px){
+  .stat{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}.stat div{background:var(--card);border-radius:10px;padding:9px 12px;font-size:12.5px;color:var(--soft)}.stat b{display:block;color:#fff;font-size:17px}
+  .only-ph{display:none}.nav{display:none}
+
+  @media(hover:hover){
+    .btn:hover:not(:disabled){background:var(--btn2)}.btn.main:hover:not(:disabled){background:#ffe27a}.chip:hover{filter:brightness(1.18)}.menu button:hover:not(:disabled){background:#363c49}
+    .row:hover:not([aria-current=true]){background:#1d2028}.tile:hover:not(:disabled),.stile:hover{border-color:var(--gold)}button.dp:hover{outline-color:var(--gold)}
+    .list,.ed,.box,textarea{scrollbar-width:thin;scrollbar-color:#454c5a transparent}
+  }
+  @media(min-width:1240px){
+    .edbody{grid-template-columns:minmax(0,1fr) clamp(260px,23vw,380px)}
+    .hero{display:block;position:sticky;top:64px;align-self:start}.hpic{height:min(54vh,480px);margin-bottom:12px;cursor:zoom-in}
+  }
+  @media(max-width:1330px) and (min-width:761px){.when{display:none}}
+  @media(max-width:1180px) and (min-width:761px){.nums{display:none}.cols{grid-template-columns:290px minmax(0,1fr)}}
+
+  @media(max-width:760px){
     .launch{right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 96px);font-size:16px;padding:14px 18px}
+    input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px!important}
+    .btn{padding:11px 14px;font-size:15px}.btn.x{padding:11px}.chip{padding:9px 13px;font-size:14px;border-radius:19px}
+    input[type=checkbox],input[type=radio]{width:21px;height:21px}
+    .chips.one{gap:6px}.chips.one .chip{flex:1 1 auto;padding:9px 6px;font-size:13px;text-align:center}
+    .top{padding:8px 8px 8px 14px;gap:6px}.who{display:block}h1{font-size:17px}.nums{display:block;font-size:12.5px;line-height:1.35}.when{display:none}
+    .btn.sync{font-size:12.5px;padding:8px 10px}
+    .newbar{margin:8px 10px 0;padding:6px 6px 6px 12px}.newbar .btn{padding:8px 11px;font-size:13.5px}
+    .nav{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line);background:#191c22;padding-bottom:env(safe-area-inset-bottom,0px)}
+    .tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:56px;width:100%;font-size:11.5px;font-weight:600;color:var(--soft)}.tab .ic{width:23px;height:23px}
+    .tab[aria-current=page]{color:var(--gold)}.tab:disabled{opacity:.4}.tab:active{background:#262a33}
+    .shade{background:#0007}.menu{top:auto;bottom:calc(100% + 8px);right:8px;min-width:220px}.menu button{padding:14px 16px;font-size:16px}
+    .toast{bottom:calc(env(safe-area-inset-bottom,0px) + 70px);width:calc(100vw - 20px)}
+
+    .hide-ph{display:none}.cols{display:block}.side,.ed{position:absolute;inset:0;border:0}
+    .tools{padding:9px 10px}.row{padding:9px 14px;gap:12px}.thumb{width:50px;height:50px}.rn b{font-size:15.5px}.rn span{font-size:13px}
+    .row[aria-current=true]{background:none;box-shadow:none}.row:active{background:#262a33}
+    .ed{background:var(--bg);transform:translateX(100%);visibility:hidden;transition:transform .2s ease-out,visibility 0s .2s}
+    .editing .ed{transform:none;visibility:visible;transition:transform .2s ease-out}
+    .only-ph{display:block}.head{padding:8px 8px;border-bottom:1px solid var(--line);gap:7px}.head input[type=text]{flex:1 1 0;padding:9px 10px}
+    .edbody{display:flex;flex-direction:column;padding:12px 12px 26px}
+    .hero{order:-1;display:grid;grid-template-columns:118px minmax(0,1fr);gap:14px;align-items:center;margin-bottom:14px}.hpic{height:148px}.hinfo b{font-size:19px;line-height:1.2}.hinfo .star{font-size:min(38px,9.2vw)}.hinfo .slabel{display:none}.hinfo .btn{padding:8px 13px}
+    .tiles{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.pick{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.acts .btn{flex:1 1 auto}
+
     .modal{padding:0;place-items:stretch}
-    .box,.box.small{width:100%;max-height:none;height:100%;border-radius:0;overflow:auto;padding:14px 14px 28px}
-    .box .row2>select{flex:1 1 40%;min-width:0}
-    input,select,textarea{font-size:16px!important}
-    .rcard{grid-template-columns:1fr;gap:12px}.rimg{width:100%;height:min(40vh,340px)}
-    .duel{gap:8px}.dp{height:min(42vh,330px)}.dz{padding:8px}
-    .star{font-size:60px}.stars{gap:4px}.slabel{font-size:20px}
-    .rname{font-size:20px}.rsub{margin-bottom:8px}
-    .rbtns{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}.rbtn{width:auto;height:54px;font-size:20px}
-    .chip{padding:9px 14px;font-size:14px}.stile{width:84px}
-    .btn{padding:10px 13px}.top{padding:10px 12px}.top h1{font-size:17px}
-    .pick{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}}
-  @media(hover:none){.keys{font-size:0}.keys::before{content:'Slide across the stars to rate. Tap the picture to see it full size. Swipe left or right to change skins. Tap a style to rate it.';font-size:12.5px}}`;
+    .box,.box.small,.box.ratebox{width:100%;max-height:none;height:100%;border-radius:0;padding:0 14px calc(env(safe-area-inset-bottom,0px) + 22px)}
+    .mh{padding:8px 0;margin:0 -14px;padding-inline:14px 8px;border-bottom:1px solid var(--line)}.mh h3{font-size:17px}
+    .box .row2>select{flex:1 1 40%}.box .row2>input[type=search]{flex:1 1 100%}
+    .filters{display:grid;grid-template-columns:.82fr 1.12fr 1fr;gap:6px}.filters select{padding-inline:6px;font-size:14px!important}
+    .rcard{grid-template-columns:minmax(0,1fr);gap:10px}.rimg{height:min(32vh,280px)}.rname{font-size:21px}.rcard .srow{margin:8px 0 2px}.rcard h2{margin:14px 0 7px}
+    .star{font-size:clamp(50px,15.4vw,62px)}.stars{gap:clamp(3px,1.4vw,7px)}.slabel{font-size:18px;min-width:6em}
+    .step{position:sticky;bottom:calc(-22px - env(safe-area-inset-bottom,0px));background:var(--panel);margin-inline:-14px;padding:10px 14px;border-top:1px solid var(--line)}.step .btn{flex:1 1 auto}
+    .keys{display:none}
+    .dq{font-size:18px;margin-bottom:8px}.duel{gap:8px}.dp{height:min(35vh,270px)}.dz{padding:9px 14px}
+    .sug{gap:9px}.sug .btn{padding:9px 10px;font-size:13.5px}.stat{grid-template-columns:repeat(2,1fr)}
+  }
+  @media(max-width:359px){h1{font-size:14.5px}.btn.sync{font-size:11.5px;padding:8px 7px}.mh .nums{display:none}.mh h3{font-size:16px}}
+  @media(pointer:coarse) and (min-width:761px){.btn,select{min-height:40px}.btn.x{min-width:40px;display:grid;place-items:center}.chip{padding:8px 14px;border-radius:18px;min-height:36px}.dz{padding:9px 14px}}
+  @media(max-height:520px){.modal{padding:0 8px}.box{border-radius:0}.dp{height:max(96px,calc(100vh - 262px))}.dq{margin-bottom:5px;font-size:16px}.mh{padding:5px 0}.duel~.row2{margin-top:5px!important}.top{padding-block:5px}.newbar{display:none}.rimg{height:230px}}
+  @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}`;
   try { const s = new CSSStyleSheet(); s.replaceSync(CSS); root.adoptedStyleSheets = [s]; }
   catch (e) { const st = document.createElement('style'); st.textContent = CSS; root.append(st); }
   function h(tag, props, ...kids) {
@@ -590,8 +653,8 @@
     el.append(...kids.flat(Infinity).filter(x => x != null && x !== false));
     return el;
   }
-  const mount = h('div'), modalMount = h('div');
-  root.append(mount, modalMount);
+  const mount = h('div'), modalMount = h('div'), toastMount = h('div');
+  root.append(mount, modalMount, toastMount);
   function attach() { if (!host.isConnected) (document.body || document.documentElement).append(host); }
 
   let pending = null, listOrder = 'slot';
@@ -678,58 +741,102 @@
     check();
     let ticks = 0;
     const timer = setInterval(() => { if (want() || ++ticks < 5) check(); if (ticks > 900) clearInterval(timer); }, 1000);
-    new MutationObserver(check).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-url', 'disabled'] });
+    let due = false;
+    new MutationObserver(() => { if (!due) { due = true; setTimeout(() => { due = false; check(); }, 200); } }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-url', 'disabled'] });
   }
 
+  // ---------- The main screen ----------
+  // The screen is built once. After that each part (top, list, loadout) is redrawn only when what it shows changed.
+  const mq = window.matchMedia('(max-width:760px)');
+  const phone = () => mq.matches;
+  const ICONS = {
+    list: 'M4 6h16M4 12h16M4 18h16', star: 'M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z', compare: 'M4 5h6v14H4zM14 5h6v14h-6z',
+    season: 'M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9', more: 'M4.6 12h.8M11.6 12h.8M18.6 12h.8', close: 'M6 6l12 12M18 6L6 18', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7'
+  };
+  function icon(name) {
+    const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p); return s;
+  }
+  let shell = null, editing = false, menuOpen = false, pageOverflow = null;
+  function openLoadout(i) { sel = i; editing = true; render(); }
+  mq.addEventListener('change', () => { if (open) { menuOpen = false; render(); } });
+
   function render() {
+    // The page behind shouldn't scroll while the organizer covers it.
+    const de = document.documentElement;
+    if (open && pageOverflow === null) { pageOverflow = de.style.overflow; de.style.overflow = 'hidden'; }
+    if (!open && pageOverflow !== null) { de.style.overflow = pageOverflow; pageOverflow = null; }
     if (!open) {
       const n = newIds().length;
+      shell = null; editing = menuOpen = false;
       mount.replaceChildren(h('button', { className: 'launch', onclick: openApp }, 'Loadout organizer' + (n ? ' \u2022 ' + n + ' new' : '')));
+      renderToast();
       return;
     }
-    const keepList = mount.querySelector('.list'), keepEd = mount.querySelector('.ed');
-    const ls = keepList ? keepList.scrollTop : 0, es = keepEd ? keepEd.scrollTop : 0;
-    const typing = root.activeElement && root.activeElement.matches('input[type=search],input[type=text]') ? root.activeElement.dataset.f : null;
-    const pos = typing ? root.activeElement.selectionStart : 0;
+    if (!shell) {
+      shell = { top: h('div', {}), side: h('div', { className: 'side' }, h('div', { className: 'tools' }), h('div', { className: 'list' })), ed: h('div', { className: 'ed' }), nav: h('div', { className: 'nav' }), rows: new Map(), sig: {} };
+      shell.cols = h('div', { className: 'cols' }, shell.side, shell.ed);
+      shell.app = h('div', { className: 'app' }, shell.top, shell.cols, shell.nav);
+      mount.replaceChildren(shell.app);
+    }
+    renderTop();
+    if (!owned || !ownedSet.size) { shell.cols.replaceChildren(startScreen()); shell.cols.className = 'cols one'; renderToast(); return; }
+    if (shell.side.parentNode !== shell.cols) shell.cols.replaceChildren(shell.side, shell.ed);
+    shell.cols.className = 'cols' + (editing ? ' editing' : '');
+    renderSide(); renderEd(); renderToast();
+  }
 
-    const u = usage();
-    const outfits = catalog ? ownedOf(['outfit']) : [];
-    const usedOutfits = outfits.filter(o => u[o.i.toLowerCase()]).length;
-    const filled = data.loadouts.filter(l => l.items.outfit).length;
-    const top = h('div', {},
+  function startScreen() {
+    return h('div', { className: 'start' },
+      h('h2', {}, 'First, load your locker'),
+      h('ol', {},
+        h('li', {}, 'On fortnite.gg/locker, press Get new items' + (phone() ? ' (under More)' : '') + '. It runs Fortnite.gg Companion\'s import, and the organizer picks up the result by itself.'),
+        h('li', {}, 'Or run generator_fixed.py. The page it opens is read automatically.'),
+        h('li', {}, 'Or press Update locker and paste a locker link you saved.')),
+      h('p', {}, 'Each time you import again, your locker here updates. Your loadouts stay as they are.'),
+      h('p', {}, 'Already set up on another device? Press the Sync button above and paste your token, and your locker comes over from there.'));
+  }
+
+  function renderTop() {
+    const outfits = catalog ? ownedOf(['outfit']) : [], used = new Set(data.loadouts.map(l => l.items.outfit)), ph = phone();
+    const unused = outfits.filter(o => !used.has(o.i.toLowerCase())).length, filled = data.loadouts.filter(l => l.items.outfit).length, off = busy || !outfits.length;
+    const act = f => () => { menuOpen = false; renderTop(); f(); };
+    const menu = [['Get new items', getNew, busy, ph], ['Unused outfits', unusedModal, off, true], ['Auto-fill empty', autoFillModal, off, true], ['Update locker', lockerModal, busy, true], ['Backup', backupModal, busy, true]].filter(x => x[3]);
+    const more = h('div', { className: 'more' },
+      h('button', { className: ph ? 'tab' : 'btn', 'data-more': '1', 'aria-expanded': String(menuOpen), onclick: () => { menuOpen = !menuOpen; renderTop(); } }, ph && icon('more'), 'More'),
+      menuOpen && [h('div', { className: 'shade', onclick: () => { menuOpen = false; renderTop(); } }), h('div', { className: 'menu', role: 'menu' }, menu.map(([t, f, dis]) => h('button', { role: 'menuitem', disabled: dis, onclick: act(f) }, t)))]);
+    const main = [['Rate skins', () => rateModal('outfit'), busy, 'star'], ['Compare', compareModal, off, 'compare'], ['Seasonal', seasonalModal, off, 'season']];
+    const n = newIds().length, banner = outfits.length > 0 && seasonBanner();
+    shell.top.replaceChildren(...[
       h('div', { className: 'top' },
-        h('h1', {}, 'Loadout organizer'),
-        h('span', { className: 'nums' }, h('b', {}, filled + ' / ' + SLOTS), ' loadouts set, ', h('b', {}, String(outfits.length - usedOutfits)), ' of ', h('b', {}, String(outfits.length)), ' outfits unused', owned ? ', locker read ' + ago(owned.updated) : ''),
-        h('span', { className: 'grow' }),
-        h('button', { className: 'btn main', disabled: busy, onclick: getNew }, 'Get new items'),
-        h('button', { className: 'btn', disabled: busy, onclick: () => rateModal('outfit') }, 'Rate skins'),
-        h('button', { className: 'btn', disabled: busy || !outfits.length, onclick: compareModal }, 'Compare'),
-        h('button', { className: 'btn', disabled: busy || !outfits.length, onclick: seasonalModal }, 'Seasonal'),
-        h('button', { className: 'btn', disabled: busy, onclick: unusedModal }, 'Unused outfits'),
-        h('button', { className: 'btn', disabled: busy || !outfits.length, onclick: autoFillModal }, 'Auto-fill empty'),
-        h('button', { className: 'btn', disabled: busy, onclick: lockerModal }, 'Update locker'),
-        h('button', { className: 'btn' + (syncState.err ? ' warnb' : ''), onclick: syncModal }, syncLabel()),
-        h('button', { className: 'btn', disabled: busy, onclick: backupModal }, 'Backup'),
-        h('button', { className: 'btn', onclick: () => { open = false; render(); } }, 'Close')),
-      notice && h('div', { className: 'note' + (notice.bad ? ' bad' : ''), role: 'status' }, notice.t),
-      outfits.length > 0 && seasonBanner(),
-      newIds().length > 0 && h('div', { className: 'note newbar' }, h('span', {}, newIds().length + ' new cosmetics are marked NEW in the pickers.'),
+        h('div', { className: 'who' }, h('h1', {}, 'Loadout organizer'),
+          h('span', { className: 'nums' }, h('b', {}, filled + ' / ' + SLOTS), ph ? ' set, ' : ' loadouts set, ', h('b', {}, String(unused)), !ph && [' of ', h('b', {}, String(outfits.length)), ' outfits'], ' unused', owned && h('span', { className: 'when' }, ', locker read ' + ago(owned.updated)))),
+        !ph && h('button', { className: 'btn main', disabled: busy, onclick: getNew }, 'Get new items'),
+        !ph && main.map(([t, f, dis]) => h('button', { className: 'btn', disabled: dis, onclick: f }, t)),
+        !ph && more,
+        h('button', { className: 'btn sync' + (syncState.err ? ' warnb' : ''), onclick: syncModal }, syncLabel()),
+        h('button', { className: 'btn x', 'aria-label': 'Close the organizer', title: 'Close', onclick: () => { open = false; render(); } }, icon('close'))),
+      banner,
+      n > 0 && h('div', { className: 'note newbar' + (editing ? ' hide-ph' : '') }, h('span', {}, n + ' new cosmetic' + (n === 1 ? '' : 's')),
         h('button', { className: 'btn', onclick: newModal }, 'See what\'s new'),
-        h('button', { className: 'btn', onclick: () => { put('lo.new', []); render(); } }, 'Clear NEW marks')));
+        h('button', { className: 'btn', onclick: () => { put('lo.new', []); render(); } }, 'Clear marks'))].filter(Boolean));
+    shell.nav.replaceChildren(...(ph ? [h('button', { className: 'tab', 'aria-current': 'page', onclick: () => { editing = false; menuOpen = false; render(); } }, icon('list'), 'Loadouts'),
+      ...main.map(([t, f, dis, ic]) => h('button', { className: 'tab', disabled: dis, onclick: f }, icon(ic), t)), more] : []));
+  }
 
-    if (!owned || !ownedSet.size) {
-      mount.replaceChildren(h('div', { className: 'app' }, top, h('div', { className: 'start' },
-        h('h2', {}, 'First, load your locker'),
-        h('ol', {},
-          h('li', {}, 'On fortnite.gg/locker, press Get new items above. It runs Fortnite.gg Companion\'s import, and the organizer picks up the result by itself.'),
-          h('li', {}, 'Or run generator_fixed.py. The page it opens is read automatically.'),
-          h('li', {}, 'Or press Update locker and paste a locker link you saved.')),
-        h('p', { css: 'color:#a9afbb' }, 'Each time you import again, your locker here updates. Your loadouts stay as they are.'),
-        h('p', { css: 'color:#a9afbb' }, 'Already set up on another device? Press the Sync button above and paste your token, and your locker comes over from there.'))));
-      return;
+  // Left (or the first phone screen): the 200 loadouts
+  function renderSide() {
+    const tools = shell.side.firstChild, list = shell.side.lastChild, tsig = [filter, listOrder, !!data.seasonal].join();
+    if (shell.sig.tools !== tsig) {
+      shell.sig.tools = tsig;
+      const old = tools.querySelector('input'), search = old || h('input', { type: 'search', placeholder: 'Search loadouts, tags, items', 'aria-label': 'Search loadouts', value: q, 'data-f': 'q', enterKeyHint: 'search', oninput: e => { q = e.target.value; renderSide(); shell.side.lastChild.scrollTop = 0; } });
+      const rest = [h('select', { 'aria-label': 'Show', onchange: e => { filter = e.target.value; renderSide(); } },
+          [['all', 'All 200'], ['set', 'Set up'], ['empty', 'Empty'], ['problem', 'Needs attention'], ...(data.seasonal ? [['seasonal', 'Seasonal slots']] : []), ...SEASONS.map(t => ['season:' + t, t])].map(([v, t]) => h('option', { value: v, selected: filter === v }, t))),
+        h('select', { 'aria-label': 'Order', onchange: e => { listOrder = e.target.value; renderSide(); } },
+          [['slot', 'Slot order'], ['rating', 'Best rated first']].map(([v, t]) => h('option', { value: v, selected: listOrder === v }, t))),
+        listOrder === 'rating' && h('button', { className: 'btn wide', onclick: reorderModal }, 'Make this the slot order')].filter(Boolean);
+      if (old) { while (old.nextSibling) old.nextSibling.remove(); tools.append(...rest); } else tools.replaceChildren(search, ...rest);
     }
-
-    // Left: the 200 loadouts
     const qq = q.toLowerCase();
     const rows = data.loadouts.map((l, i) => ({ l, i })).filter(({ l, i }) => {
       if (filter === 'empty' && l.items.outfit) return false;
@@ -741,41 +848,98 @@
       const hay = [label(l, i), ...(l.tags || []), ...Object.values(l.items).map(id => (item(id) || {}).n || '')].join(' ').toLowerCase();
       return hay.includes(qq) || String(i + 1) === qq;
     });
-    if (listOrder === 'rating') rows.sort((a, b) => outfitScore(b.l) - outfitScore(a.l) || a.i - b.i);
-    const side = h('div', { className: 'side' },
-      h('div', { className: 'tools' },
-        h('input', { type: 'search', placeholder: 'Search loadouts, tags, items', 'aria-label': 'Search loadouts', value: q, 'data-f': 'q', oninput: e => { q = e.target.value; render(); } }),
-        h('select', { 'aria-label': 'Show', onchange: e => { filter = e.target.value; render(); } },
-          [['all', 'All 200'], ['set', 'Set up'], ['empty', 'Empty'], ['problem', 'Needs attention'], ...(data.seasonal ? [['seasonal', 'Seasonal slots']] : []), ...SEASONS.map(t => ['season:' + t, t])].map(([v, t]) => h('option', { value: v, selected: filter === v }, t))),
-        h('select', { 'aria-label': 'Order', onchange: e => { listOrder = e.target.value; render(); } },
-          [['slot', 'Slot order'], ['rating', 'Best rated first']].map(([v, t]) => h('option', { value: v, selected: listOrder === v }, t))),
-        listOrder === 'rating' && h('button', { className: 'btn', css: 'width:100%', onclick: reorderModal }, 'Make this the slot order')),
-      h('div', { className: 'list' }, rows.map(({ l, i }) => {
-        const o = item(l.items.outfit), pr = problems(l), n = Object.keys(l.items).length;
-        return h('button', { className: 'row' + (o ? '' : ' empty'), 'aria-current': String(i === sel), onclick: () => { sel = i; render(); } },
-          h('span', { className: 'num', css: isSeasonal(i) ? 'color:' + SEASON_COLOR[data.seasonal.season] : '', title: isSeasonal(i) ? 'Seasonal slot: ' + setKey(data.seasonal) : '' }, '#' + (i + 1)),
-          h('span', { className: 'thumb' }, o && img(o)),
-          h('span', { className: 'rn' }, h('b', {}, o || l.name ? label(l, i) : isSeasonal(i) ? 'Empty ' + data.seasonal.season + ' slot' : 'Empty'),
-            h('span', { className: pr.length ? 'warn' : '' }, pr.length ? pr[0] : [outfitScore(l) ? '\u2605' + starText(outfitScore(l) - 0.5) : '', n ? n + (n === 1 ? ' item' : ' items') : '', (l.tags || []).join(', ')].filter(Boolean).join(' \u00b7 '))));
-      })));
-
-    // Right: the selected loadout
-    const l = data.loadouts[sel];
-    const ed = h('div', { className: 'ed' },
-      h('div', { className: 'head' },
-        h('span', { className: 'num', css: 'font-size:15px;width:auto' }, '#' + (sel + 1)),
-        h('input', { type: 'text', placeholder: label(l, sel), 'aria-label': 'Loadout name', value: l.name, 'data-f': 'name', oninput: e => { l.name = e.target.value; save(); render(); } }),
-        h('button', { className: 'btn', disabled: !l.items.outfit, onclick: () => { const n = fillFromSet(l); save(); status(n ? n + ' matching items added from the outfit\'s set.' : 'No unused matching items from this outfit\'s set.'); } }, 'Fill from set'),
-        h('button', { className: 'btn', onclick: () => moveModal(sel) }, 'Move or copy'),
-        h('button', { className: 'btn', disabled: !Object.keys(l.items).length && !l.name, onclick: () => clearModal(sel) }, 'Clear')),
-      h('div', { className: 'chips', role: 'group', 'aria-label': 'Season tags' }, SEASONS.map(t => seasonChip(l.tags || (l.tags = []), t, () => { save(); render(); })),
-        (l.tags || []).filter(t => !SEASONS.includes(t)).map(t => h('button', { className: 'chip', title: 'Remove this old tag', onclick: () => { l.tags = l.tags.filter(x => x !== t); save(); render(); } }, t + ' \u00d7'))),
-      SECTIONS.map(([sec, list]) => [h('h2', {}, sec), h('div', { className: 'tiles' }, list.map(([key]) => tile(l, key, u)))]));
-
-    mount.replaceChildren(h('div', { className: 'app' }, top, h('div', { className: 'cols' }, side, ed)));
-    mount.querySelector('.list').scrollTop = ls; mount.querySelector('.ed').scrollTop = es;
-    if (typing) { const f = root.querySelector('[data-f="' + typing + '"]'); if (f) { f.focus(); try { f.setSelectionRange(pos, pos); } catch (e) { /* select box */ } } }
+    if (listOrder === 'rating') { const s = new Map(rows.map(r => [r.i, outfitScore(r.l)])); rows.sort((a, b) => s.get(b.i) - s.get(a.i) || a.i - b.i); }
+    const els = rows.map(({ l, i }) => row(l, i));
+    if (!els.length) els.push(h('p', { className: 'none' }, 'No loadouts match.'));
+    if (els.length !== list.children.length || els.some((e, k) => list.children[k] !== e)) {
+      const at = list.scrollTop; list.replaceChildren(...els); list.scrollTop = at;
+    }
   }
+  function row(l, i) {
+    const o = item(l.items.outfit), pr = problems(l), n = Object.keys(l.items).length, sc = outfitScore(l), seas = isSeasonal(i);
+    const st = o && l.styles && l.styles.outfit ? styleById(l.items.outfit, l.styles.outfit) : null, pic = st && st.img ? st.img : o && o.img;
+    const title = o || l.name ? label(l, i) : seas ? 'Empty ' + data.seasonal.season + ' slot' : 'Empty';
+    const sub = pr.length ? pr[0] : [sc > 0.5 ? '\u2605' + starText(sc - 0.5) : '', n ? n + (n === 1 ? ' item' : ' items') : '', (l.tags || []).join(', ')].filter(Boolean).join(' \u00b7 ');
+    const sig = [title, sub, pic, pr.length, i === sel, seas && data.seasonal.season, !!o].join('|'), had = shell.rows.get(i);
+    if (had && had.sig === sig) return had.el;
+    const el = h('button', { className: 'row' + (o ? '' : ' empty'), 'aria-current': String(i === sel), onclick: () => openLoadout(i) },
+      h('span', { className: 'num', css: seas ? 'color:' + SEASON_COLOR[data.seasonal.season] : '', title: seas ? 'Seasonal slot: ' + setKey(data.seasonal) : '' }, '#' + (i + 1)),
+      h('span', { className: 'thumb' }, had && had.pic === pic && had.img ? had.img : o && img(pic === o.img ? o : Object.assign({}, o, { img: pic }))),
+      h('span', { className: 'rn' }, h('b', {}, title), h('span', { className: pr.length ? 'warn' : '' }, sub)));
+    shell.rows.set(i, { sig, el, pic, img: el.querySelector('img') });
+    return el;
+  }
+
+  // Right (or the second phone screen): the selected loadout
+  function renderEd() {
+    const l = data.loadouts[sel], u = usage(), ed = shell.ed, oid = l.items.outfit, o = item(oid);
+    const sig = JSON.stringify([sel, l.tags, l.items, l.styles, Object.values(l.items).map(id => [(u[id] || []).length, ownedSet.has(id), score(id)]), useStyles(), !!catalog, data.seasonal && isSeasonal(sel), oid && rating((l.styles && l.styles.outfit) || oid)]);
+    const nameBox = ed.querySelector('[data-f=name]');
+    if (shell.sig.ed === sig) { if (nameBox && root.activeElement !== nameBox && nameBox.value !== l.name) nameBox.value = l.name; return; }
+    const moved = shell.sig.sel !== sel, at = ed.scrollTop;
+    shell.sig.ed = sig; shell.sig.sel = sel;
+    const step = d => h('button', { className: 'btn x only-ph', 'aria-label': d < 0 ? 'Previous loadout' : 'Next loadout', disabled: sel + d < 0 || sel + d >= SLOTS, onclick: () => openLoadout(sel + d) }, icon(d < 0 ? 'back' : 'next'));
+    const key = o && ((l.styles && l.styles.outfit && styleById(oid, l.styles.outfit) && l.styles.outfit) || oid), L = o && lookOf(key);
+    const hero = L && h('div', { className: 'hero' },
+      h('button', { className: 'hpic', 'aria-label': 'See ' + L.name + ' larger', css: 'background:' + tint(o), onclick: e => viewer(e.currentTarget.querySelector('img').src, L.name) }, keepPic('hero', L)),
+      h('div', { className: 'hinfo' }, h('b', {}, o.n), h('small', {}, [L.st && L.st.n + ' style', o.s && o.s + ' set', o.sr].filter(Boolean).join(' \u00b7 ')),
+        starInput(rating(key), n => { data.ratings[key] = n; save(); render(); }),
+        h('button', { className: 'btn', onclick: () => quizModal([key], {}) }, 'Compare it')));
+    ed.replaceChildren(
+      h('div', { className: 'head' },
+        h('button', { className: 'btn x only-ph', 'data-back': '1', 'aria-label': 'Back to all loadouts', onclick: () => { editing = false; render(); } }, icon('list')),
+        h('span', { className: 'num' }, '#' + (sel + 1)),
+        h('input', { type: 'text', placeholder: label(Object.assign({}, l, { name: '' }), sel), 'aria-label': 'Loadout name', value: l.name, 'data-f': 'name', oninput: e => { l.name = e.target.value; save(); renderSide(); } }),
+        step(-1), step(1)),
+      h('div', { className: 'edbody' },
+        h('div', { className: 'edmain' },
+          h('div', { className: 'chips one', role: 'group', 'aria-label': 'Season tags' }, SEASONS.map(t => seasonChip(l.tags || (l.tags = []), t, () => { save(); render(); })),
+            (l.tags || []).filter(t => !SEASONS.includes(t)).map(t => h('button', { className: 'chip', title: 'Remove this old tag', onclick: () => { l.tags = l.tags.filter(x => x !== t); save(); render(); } }, t + ' \u00d7'))),
+          h('div', { className: 'row2 acts' },
+            h('button', { className: 'btn', disabled: !oid, onclick: () => { const n = fillFromSet(l); save(); status(n ? n + ' matching items added from the outfit\'s set.' : 'No unused matching items from this outfit\'s set.'); } }, 'Fill from set'),
+            h('button', { className: 'btn', onclick: () => moveModal(sel) }, 'Move or copy'),
+            h('button', { className: 'btn', disabled: !Object.keys(l.items).length && !l.name, onclick: () => clearModal(sel) }, 'Clear')),
+          SECTIONS.map(([sec, list]) => [h('h2', {}, sec), h('div', { className: 'tiles' }, list.map(([key]) => tile(l, key, u)))])),
+        hero || ''));
+    ed.scrollTop = moved ? 0 : at;
+  }
+
+  // Short messages float above everything, so a full-screen dialog can't hide them.
+  let shown = null, toastTimer = 0;
+  function renderToast() {
+    if (notice === shown) return;
+    shown = notice; clearTimeout(toastTimer);
+    if (!notice) { toastMount.replaceChildren(); return; }
+    const gone = () => { notice = shown = null; toastMount.replaceChildren(); };
+    toastMount.replaceChildren(h('div', { className: 'note toast' + (notice.bad ? ' bad' : ''), role: 'status', title: 'Dismiss', onclick: gone }, notice.t));
+    if (!notice.bad && !/\.\.\.$|^Approve/.test(notice.t)) toastTimer = setTimeout(gone, 7000);
+  }
+
+  const tint = x => 'linear-gradient(160deg,' + (RARITY[x && x.r] || '#4a5261') + ',#1a1c22)';
+  // One cosmetic in a grid. o: { onclick, small, cls, title, badge, isNew, key, rate, disabled }
+  function skinTile(x, o) {
+    const id = x && x.i.toLowerCase(), st = x && o.key && o.key !== id ? styleById(id, o.key) : null;
+    return h('button', { className: 'tile' + (o.cls ? ' ' + o.cls : ''), title: o.title || (x ? x.n : 'Empty'), disabled: o.disabled, onclick: o.onclick },
+      h('span', { className: 'pic', css: x ? 'background:' + tint(x) : '' }, img(st && st.img ? Object.assign({}, x, { img: st.img }) : x), o.isNew && h('span', { className: 'new' }, 'NEW'), o.badge && h('span', { className: 'badge' }, o.badge), x && o.rate !== false && starBadge(id, st && st.key)),
+      h('span', { className: 'tl' }, o.small && h('small', {}, o.small), h('span', { className: 'nm' }, o.name || (x ? x.n : ''))));
+  }
+  // Long grids add tiles as you scroll, so opening one with hundreds of items is quick.
+  const CHUNK = 60; let lazy = [];
+  function fillGrid(grid, list, make) {
+    let n = 0; const add = () => { grid.append(...list.slice(n, n + CHUNK).map(make)); n += CHUNK; };
+    grid.replaceChildren(); grid.scrollTop = 0; grid.dataset.total = list.length; add();
+    lazy = lazy.filter(z => z.grid !== grid && z.grid.isConnected); 
+    if (n < list.length) lazy.push({ grid, near: () => { const e = grid.lastElementChild; return e && e.getBoundingClientRect().top < innerHeight + 700; }, more: () => { add(); return n < list.length; } });
+  }
+  modalMount.addEventListener('scroll', () => { lazy = lazy.filter(z => { let go = z.grid.isConnected; while (go && z.near()) if (!z.more()) return false; return go; }); }, { capture: true, passive: true });
+  // Big pictures that stay on screen between redraws are reused, so they don't flash.
+  const kept = new Map();
+  function keepPic(where, L) {
+    const k = where + ' ' + L.key; let p = kept.get(k);
+    if (!p) { p = fullPic(L); kept.set(k, p); if (kept.size > 24) kept.delete(kept.keys().next().value); }
+    return p;
+  }
+  const preload = key => { const L = lookOf(key); if (L.x && L.x.img) keepPic('duel', L); };
 
   function problems(l) {
     const p = [];
@@ -790,10 +954,8 @@
     const s = SLOT[key], id = l.items[key], it = item(id);
     const st = id && l.styles && l.styles[key] ? styleById(id, l.styles[key]) : null;
     const others = id && u[id] ? u[id].filter(i => i !== sel) : [];
-    return h('button', { className: 'tile', title: it ? it.n + (others.length ? ' (also in #' + others.map(i => i + 1).join(', #') + ')' : '') : 'Choose ' + s.label, onclick: () => pickModal(key) },
-      h('div', { className: 'pic', css: it ? 'background:linear-gradient(160deg,' + (RARITY[it.r] || '#4a5261') + ',#1a1c22)' : '' }, img(st && st.img ? Object.assign({}, it, { img: st.img }) : it),
-        others.length > 0 && h('span', { className: 'badge' }, '\u00d7' + (others.length + 1)), id && starBadge(id, st && st.key)),
-      h('div', { className: 'tl' + (id && !ownedSet.has(id) ? ' warn' : '') }, h('small', {}, s.label), it ? it.n : '', st && h('small', { css: 'color:#ffd84a;text-transform:none;letter-spacing:0' }, st.n)));
+    return skinTile(it, { small: s.label, key: st && st.key, cls: id && !ownedSet.has(id) ? 'gone' : '', badge: others.length > 0 && '\u00d7' + (others.length + 1), name: it ? it.n + (st ? ' (' + st.n + ')' : '') : '\u00a0', onclick: () => pickModal(key),
+      title: it ? it.n + (others.length ? ' (also in #' + others.map(i => i + 1).join(', #') + ')' : '') : 'Choose ' + s.label });
   }
 
   // ---------- Set matching and auto-fill ----------
@@ -836,8 +998,8 @@
 
   function sortOutfits(list, how) {
     const rank = { mythic: 6, legendary: 5, epic: 4, rare: 3, uncommon: 2, common: 1 };
-    if (how === 'rating') return list.sort((a, b) => score(b.i.toLowerCase()) - score(a.i.toLowerCase()) || b.a.localeCompare(a.a));
-    if (how === 'newest') return list.sort((a, b) => b.a.localeCompare(a.a));
+    if (how === 'rating') { const m = new Map(list.map(x => [x, score(x.i.toLowerCase())])); return list.sort((a, b) => m.get(b) - m.get(a) || (a.a < b.a ? 1 : a.a > b.a ? -1 : 0)); }
+    if (how === 'newest') return list.sort((a, b) => a.a < b.a ? 1 : a.a > b.a ? -1 : 0);
     if (how === 'oldest') return list.sort((a, b) => a.a.localeCompare(b.a));
     if (how === 'rarity') return list.sort((a, b) => (rank[b.r] || 0) - (rank[a.r] || 0) || a.n.localeCompare(b.n));
     if (how === 'set') return list.sort((a, b) => (a.s || '\uffff').localeCompare(b.s || '\uffff') || a.n.localeCompare(b.n));
@@ -845,11 +1007,16 @@
   }
 
   // ---------- Dialogs ----------
-  const closeModal = () => modalMount.replaceChildren();
+  const closeModal = () => { modalMount.replaceChildren(); lazy = []; };
+  // Every dialog has the same top line: its title, its own buttons, and a close button that stays in view.
   function modal(cls, ...kids) {
-    modalMount.replaceChildren(h('div', { className: 'modal', onclick: e => { if (e.target === e.currentTarget) closeModal(); } },
-      h('div', { className: 'box ' + cls, role: 'dialog', 'aria-modal': 'true' }, ...kids)));
-    const f = modalMount.querySelector('input,textarea,button'); if (f) f.focus();
+    let head = kids[0];
+    if (head.tagName === 'H3') { head = h('div', {}, head, h('button', { className: 'btn x', 'aria-label': 'Close', title: 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))); kids[0] = head; }
+    head.className = 'mh';
+    const box = h('div', { className: 'box ' + cls, role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': head.querySelector('h3').textContent }, ...kids);
+    modalMount.replaceChildren(h('div', { className: 'modal', onclick: e => { if (e.target === e.currentTarget) { closeModal(); render(); } } }, box));
+    // On a computer you can type right away. On a phone that would pop up the keyboard.
+    (!phone() && matchMedia('(hover:hover)').matches && box.querySelector('input[type=search],input[type=number],input[type=password]') || box).focus({ preventScroll: true });
   }
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && modalMount.firstChild) closeModal(); }, true);
 
@@ -863,19 +1030,17 @@
       let list = all.filter(x => (!qq || (x.n + ' ' + x.s + ' ' + x.sr).toLowerCase().includes(qq)) && seasonMatch(x.i.toLowerCase(), season) && !(hide && (u[x.i.toLowerCase()] || []).some(i => i !== sel)));
       const setOf = outfit && outfit.s;
       const isNew = x => fresh.has(x.i.toLowerCase()) ? 1 : 0;
-      const rt = x => score(x.i.toLowerCase());
+      const pts = new Map(list.map(x => [x, score(x.i.toLowerCase())])), rt = x => pts.get(x);
       if (order === 'newest') list.sort((a, b) => b.a.localeCompare(a.a));
       else if (order === 'name') list.sort((a, b) => a.n.localeCompare(b.n));
       else if (order === 'unrated') list = list.filter(x => !rating(x.i.toLowerCase())).sort((a, b) => b.a.localeCompare(a.a));
       else list.sort((a, b) => ((setOf && b.s === setOf) - (setOf && a.s === setOf)) || (isNew(b) - isNew(a)) || (rt(b) - rt(a)) || b.a.localeCompare(a.a));
-      info.textContent = list.length + ' of ' + all.length + ' owned.' + (setOf && key !== 'outfit' ? ' Items from the ' + setOf + ' set come first.' : '') + (list.length > 400 ? ' Showing the first 400, so search to narrow it.' : '');
-      grid.replaceChildren(...list.slice(0, 400).map(x => {
+      info.textContent = list.length + ' of ' + all.length + ' owned.' + (setOf && key !== 'outfit' ? ' Items from the ' + setOf + ' set come first.' : '');
+      fillGrid(grid, list, x => {
         const id = x.i.toLowerCase(), used = (u[id] || []).filter(i => i !== sel);
-        return h('button', { className: 'tile' + (setOf && x.s === setOf && key !== 'outfit' ? ' match' : ''), title: x.n + (x.s ? ' (' + x.s + ' set)' : '') + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''),
-          onclick: () => { assignItem(l, key, id, season); save(); closeModal(); render(); } },
-          h('div', { className: 'pic', css: 'background:linear-gradient(160deg,' + (RARITY[x.r] || '#4a5261') + ',#1a1c22)' }, img(x), fresh.has(id) && h('span', { className: 'new' }, 'NEW'), used.length > 0 && h('span', { className: 'badge' }, 'in ' + used.length), starBadge(id)),
-          h('div', { className: 'tl' }, x.n));
-      }));
+        return skinTile(x, { cls: setOf && x.s === setOf && key !== 'outfit' ? 'match' : '', isNew: fresh.has(id), badge: used.length > 0 && 'in ' + used.length,
+          title: x.n + (x.s ? ' (' + x.s + ' set)' : '') + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => { assignItem(l, key, id, season); save(); closeModal(); render(); } });
+      });
     }
     const curStyles = l.items[key] ? stylesOf(l.items[key]) : [];
     const styleRow = h('div', { className: 'chips' });
@@ -889,13 +1054,12 @@
     if (curStyles.length) drawStyles();
     modal('', h('h3', {}, 'Choose ' + s.label + ' for #' + (sel + 1)), curStyles.length > 0 && styleRow,
       h('div', { className: 'row2' },
-        h('input', { type: 'search', placeholder: 'Search by name, set or series', 'aria-label': 'Search', css: 'flex:1', oninput: e => { pq = e.target.value; draw(); } }),
+        h('input', { type: 'search', placeholder: 'Search by name, set or series', 'aria-label': 'Search', className: 'grow', oninput: e => { pq = e.target.value; draw(); } }),
         h('select', { 'aria-label': 'Sort', onchange: e => { order = e.target.value; draw(); } },
           [['best', 'Best match, then rating'], ['newest', 'Newest'], ['name', 'A to Z'], ['unrated', 'Not rated yet']].map(([v, t]) => h('option', { value: v }, t))),
         seasonSelect(season, v => { season = v; draw(); }),
-        h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: hide, onchange: e => { hide = e.target.checked; draw(); } }), 'Hide ones used in other loadouts'),
-        l.items[key] && h('button', { className: 'btn', onclick: () => { removeItem(l, key); save(); closeModal(); render(); } }, 'Remove'),
-        h('button', { className: 'btn', onclick: closeModal }, 'Cancel')),
+        h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: hide, onchange: e => { hide = e.target.checked; draw(); } }), 'Hide used ones'),
+        l.items[key] && h('button', { className: 'btn', onclick: () => { removeItem(l, key); save(); closeModal(); render(); } }, 'Remove')),
       info, grid);
     draw();
   }
@@ -906,19 +1070,17 @@
     const grid = h('div', { className: 'pick' }), info = h('p', {});
     function draw() {
       const list = sortOutfits(ownedOf(['outfit']).filter(o => !u[o.i.toLowerCase()] && seasonMatch(o.i.toLowerCase(), season)), how);
-      info.textContent = list.length + ' owned outfits' + (season ? ' (' + (season === 'none' ? 'no season yet' : season) + ')' : '') + ' are not in any loadout. Click one to put it in the next empty slot.';
-      grid.replaceChildren(...list.slice(0, 500).map(o => h('button', { className: 'tile', title: o.n,
-        onclick: () => {
-          const i = nextEmpty(false);
-          if (i < 0) { placeModal(lookKey(o.i.toLowerCase()), unusedModal); return; }
-          setOutfit(data.loadouts[i], o.i.toLowerCase(), season); save(); sel = i; closeModal(); render();
-        } }, h('div', { className: 'pic', css: 'background:linear-gradient(160deg,' + (RARITY[o.r] || '#4a5261') + ',#1a1c22)' }, img(o), starBadge(o.i.toLowerCase())), h('div', { className: 'tl' }, o.n))));
+      info.textContent = list.length + ' owned outfits' + (season ? ' (' + (season === 'none' ? 'no season yet' : season) + ')' : '') + ' are not in any loadout. Pick one to put it in the next empty slot.';
+      fillGrid(grid, list, o => skinTile(o, { onclick: () => {
+        const i = nextEmpty(false);
+        if (i < 0) { placeModal(lookKey(o.i.toLowerCase()), unusedModal); return; }
+        setOutfit(data.loadouts[i], o.i.toLowerCase(), season); save(); closeModal(); openLoadout(i);
+      } }));
     }
     modal('', h('h3', {}, 'Unused outfits'),
       h('div', { className: 'row2' }, h('select', { 'aria-label': 'Sort', onchange: e => { how = e.target.value; draw(); } },
         [['rating', 'Highest rated first'], ['newest', 'Newest first'], ['oldest', 'Oldest first'], ['rarity', 'Rarity'], ['set', 'By set'], ['name', 'A to Z']].map(([v, t]) => h('option', { value: v }, t))),
-        seasonSelect(season, v => { season = v; draw(); }),
-        h('button', { className: 'btn', onclick: closeModal }, 'Close')), info, grid);
+        seasonSelect(season, v => { season = v; draw(); })), info, grid);
     draw();
   }
 
@@ -936,7 +1098,7 @@
   const starText = n => (n % 2 ? (n / 2).toFixed(1) : String(n / 2));
   function starBadge(id, styleK) { const n = styleK && rating(styleK) ? rating(styleK) : score(id); return n ? h('span', { className: 'rate' }, '\u2605' + starText(Math.round(n))) : null; }
   // Five stars you tap or slide a finger across. Each half star is one point.
-  function starInput(cur, commit) {
+  function starInput(cur, commit, extra) {
     const stars = [0, 1, 2, 3, 4].map(() => { const f = h('span', { className: 'f' }, h('i', {}, '\u2605')); return { el: h('span', { className: 'star' }, h('i', {}, '\u2605'), f), f }; });
     const label = h('span', { className: 'slabel' });
     const wrap = h('div', { className: 'stars', role: 'slider', tabindex: '0', 'aria-label': 'Rating in stars', 'aria-valuemin': '1', 'aria-valuemax': '10' }, stars.map(x => x.el));
@@ -952,7 +1114,7 @@
     wrap.addEventListener('pointerup', () => { if (!down) return; down = false; commit(v); });
     wrap.addEventListener('pointercancel', () => { down = false; v = cur; show(cur); });
     show(cur);
-    return h('div', { className: 'srow' }, wrap, label);
+    return h('div', { className: 'srow' }, wrap, label, extra);
   }
   function outfitScore(l) {
     if (!l.items.outfit) return 0;
@@ -1139,12 +1301,7 @@
   const setText = (name, ls) => name + '\n' + ls.map((l, i) => hasStuff(l) ? '#' + (i + 1) + ' ' + label(l, i) + '\n   ' + Object.entries(l.items).map(([k, id]) => { const st = l.styles && l.styles[k] ? styleById(id, l.styles[k]) : null; return SLOT[k].label + ': ' + ((item(id) || {}).n || id) + (st ? ' (' + st.n + ')' : ''); }).join(' | ') : null).filter(Boolean).join('\n');
 
   function setTiles(ls, click, emptyToo) {
-    return h('div', { className: 'pick', css: 'max-height:none' }, ls.map((l, i) => {
-      const o = item(l.items.outfit), st = o && l.styles && l.styles.outfit ? styleById(l.items.outfit, l.styles.outfit) : null;
-      return h('button', { className: 'tile', title: o ? o.n : 'Empty', disabled: !emptyToo && !hasStuff(l), onclick: () => click(l, i) },
-        h('div', { className: 'pic', css: o ? 'background:linear-gradient(160deg,' + (RARITY[o.r] || '#4a5261') + ',#1a1c22)' : '' }, o ? img(st && st.img ? Object.assign({}, o, { img: st.img }) : o) : h('span', {}, '+'), o && starBadge(l.items.outfit, st && st.key)),
-        h('div', { className: 'tl' }, h('small', {}, '#' + (i + 1)), o ? o.n : l.name || 'Empty'));
-    }));
+    return h('div', { className: 'pick' }, ls.map((l, i) => skinTile(item(l.items.outfit), { small: '#' + (i + 1), key: l.styles && l.styles.outfit, name: item(l.items.outfit) ? '' : l.name || 'Empty', disabled: !emptyToo && !hasStuff(l), onclick: () => click(l, i) })));
   }
   function seasonalModal() {
     const now = seasonNow();
@@ -1166,13 +1323,13 @@
     const cur = data.seasonal, ls = data.loadouts.slice(0, SEASONAL), empty = ls.filter(l => !l.items.outfit).length;
     let skip = true, sets = savedSets();
     const tagged = ownedOf(['outfit']).filter(o => seasonMatch(o.i.toLowerCase(), cur.season)).length;
-    modal('scroll', h('div', { className: 'row2' }, h('h3', { css: 'margin-right:auto' }, 'Slots 1 to 15: ' + setKey(cur)), h('button', { className: 'btn', onclick: closeModal }, 'Close')),
+    modal('scroll', h('div', { className: 'row2' }, h('h3', {}, 'Slots 1 to 15: ' + setKey(cur)), h('button', { className: 'btn x', 'aria-label': 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))),
       h('p', {}, 'You have ' + tagged + (tagged === 1 ? ' skin' : ' skins') + ' tagged ' + cur.season + '. ' + (tagged ? 'Tap a slot to open it.' : 'Tag some in Rate skins to fill these for you, or tap a slot to choose one yourself.')),
-      setTiles(ls, (l, i) => { sel = i; closeModal(); render(); }, true),
+      setTiles(ls, (l, i) => { closeModal(); openLoadout(i); }, true),
       h('div', { className: 'row2' },
-        h('button', { className: 'btn main', disabled: !empty || !tagged, onclick: () => { const n = fillSeason(skip); save(); render(); seasonalModal(); status(n ? n + ' slots filled with your best rated ' + cur.season + ' skins.' : 'No more ' + cur.season + ' skins to add. Tag more in Rate skins.'); } }, 'Fill ' + empty + ' empty with best ' + cur.season + ' skins'),
+        empty > 0 && h('button', { className: 'btn main', disabled: !tagged, onclick: () => { const n = fillSeason(skip); save(); render(); seasonalModal(); status(n ? n + ' slots filled with your best rated ' + cur.season + ' skins.' : 'No more ' + cur.season + ' skins to add. Tag more in Rate skins.'); } }, 'Fill ' + empty + ' empty with best ' + cur.season + ' skins'),
         h('button', { className: 'btn', onclick: () => switchModal() }, 'Change season')),
-      h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: true, onchange: e => { skip = e.target.checked; } }), 'Skip skins that are already in slots 16 to 200'),
+      empty > 0 && h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: true, onchange: e => { skip = e.target.checked; } }), 'Skip skins that are already in slots 16 to 200'),
       h('h2', {}, 'Saved sets'),
       sets.length ? h('div', { className: 'sets' }, sets.map(k => h('button', { className: 'btn', onclick: () => savedModal(k) }, k + '  \u00b7  ' + data.archive[k].loadouts.filter(hasStuff).length))) : h('p', {}, 'None yet. ' + setKey(cur) + ' is saved here when you change season.'));
   }
@@ -1255,8 +1412,8 @@
   }
   // Two skins side by side. Ratings stay hidden, so they can't sway you.
   function duel(ask, a, b, pick, undo, extra, retag) {
-    const side = (k, y) => { const L = lookOf(k), pic = L.x && L.x.img ? fullPic(L) : h('span', {}, L.name);
-      return h('div', { className: 'dc' }, h('button', { className: 'dp', 'aria-label': L.name, css: 'background:linear-gradient(160deg,' + (RARITY[L.x && L.x.r] || '#4a5261') + ',#1a1c22)', onclick: () => pick(y) }, pic),
+    const side = (k, y) => { const L = lookOf(k), pic = L.x && L.x.img ? keepPic('duel', L) : h('span', {}, L.name);
+      return h('div', { className: 'dc' }, h('button', { className: 'dp', 'aria-label': L.name, css: 'background:' + tint(L.x), onclick: () => pick(y) }, pic),
         h('b', {}, L.name), h('button', { className: 'dz', onclick: () => viewer(pic.src, L.name) }, 'See larger'), retag && seasonPick(k, retag)); };
     return h('div', {}, h('p', { className: 'dq' }, ask), h('div', { className: 'duel' }, side(a, 1), side(b, 0)),
       h('div', { className: 'row2', css: 'justify-content:center;margin-top:10px' }, h('button', { className: 'btn', onclick: () => pick(0.5) }, 'About the same'), undo && h('button', { className: 'btn', onclick: undo }, 'Undo'), extra));
@@ -1272,18 +1429,18 @@
   function compareModal() {
     let cq = ''; const grid = h('div', { className: 'pick' }), fresh = new Set(newIds());
     const pools = ['', ...SEASONS.filter(t => ownedOf(['outfit']).some(o => seasonMatch(o.i.toLowerCase(), t)))].map(pool => [pool, poolStats(pool)]);
-    const all = sortOutfits(ownedOf(['outfit']), 'newest').sort((a, b) => { const v = x => { const id = x.i.toLowerCase(); return (fresh.has(id) ? 0 : 2) + (score(id) ? 1 : 0); }; return v(a) - v(b); });
-    const draw = () => grid.replaceChildren(...all.filter(x => !cq || (x.n + ' ' + x.s).toLowerCase().includes(cq)).slice(0, 120).map(x => { const id = x.i.toLowerCase();
-      return h('button', { className: 'tile', title: x.n, onclick: () => quizModal([score(id) ? lookKey(id) : id], { place: true, back: compareModal }) },
-        h('div', { className: 'pic', css: 'background:linear-gradient(160deg,' + (RARITY[x.r] || '#4a5261') + ',#1a1c22)' }, img(x), fresh.has(id) && h('span', { className: 'new' }, 'NEW'), starBadge(id)), h('div', { className: 'tl' }, x.n)); }));
-    modal('scroll', h('div', { className: 'row2' }, h('h3', { css: 'margin-right:auto' }, 'Compare skins'), h('button', { className: 'btn', onclick: () => { closeModal(); render(); } }, 'Close')),
+    const rank = new Map(ownedOf(['outfit']).map(x => { const id = x.i.toLowerCase(); return [x, (fresh.has(id) ? 0 : 2) + (score(id) ? 1 : 0)]; }));
+    const all = sortOutfits([...rank.keys()], 'newest').sort((a, b) => rank.get(a) - rank.get(b));
+    const draw = () => fillGrid(grid, all.filter(x => !cq || (x.n + ' ' + x.s).toLowerCase().includes(cq)), x => { const id = x.i.toLowerCase();
+      return skinTile(x, { isNew: fresh.has(id), onclick: () => quizModal([score(id) ? lookKey(id) : id], { place: true, back: compareModal }) }); });
+    modal('scroll', h('h3', {}, 'Compare skins'),
       h('h2', {}, 'Check my ratings'),
       h('p', {}, 'Pick the better of two skins, over and over. Your ratings stay hidden, and at the end you see which ones don\'t match your picks. Each season is checked on its own and kept out of the everyday check.'),
       h('div', { className: 'pools' }, pools.map(([pool, st]) => h('div', { className: 'pool', 'data-pool': pool || 'Everyday' },
         h('span', { className: 'st' }, h('b', { css: pool ? 'color:' + SEASON_COLOR[pool] : '' }, poolName(pool, true) + ' skins'),
           h('small', {}, st.need ? 'Rate ' + st.need + ' more ' + poolName(pool) + (st.need === 1 ? ' skin' : ' skins') + ' to check these' : st.done + ' of ' + st.looks.length + ' rated skins compared')),
         h('button', { className: 'btn' + (pool ? '' : ' main'), disabled: st.need > 0 || !st.left, onclick: () => checkModal(50, pool) }, !st.left && !st.need ? 'All asked' : 'Start ' + (st.need ? 50 : Math.min(50, st.left)) + ' questions'),
-        st.left > 100 && !st.need && h('button', { className: 'btn', onclick: () => checkModal(150, pool) }, Math.min(150, st.left) + ' questions'),
+        st.left > 100 && !st.need && st.looks.length > 60 && h('button', { className: 'btn', onclick: () => checkModal(150, pool) }, Math.min(150, st.left) + ' questions'),
         st.answers > 0 && h('button', { className: 'btn', onclick: () => resultsModal(pool) }, 'See results' + (st.sug.list.length ? ' (' + st.sug.list.length + ')' : ''))))),
       pools.length === 1 && h('p', {}, 'Seasons show up here once you tag skins for them in Rate skins.'),
       h('h2', {}, 'Rate one skin'),
@@ -1300,7 +1457,7 @@
     const tags = lookTags(key), group = tags.length ? tags.join(' and ') : 'everyday';
     const pool = [...new Set((tags.length ? tags : ['']).flatMap(t => poolLooks(kind, t)))].filter(k => k.split('|')[0] !== L.id), asked = [], before = {}; let opp = null;
     const against = () => h('div', { className: 'row2', css: 'justify-content:center;margin-top:8px' }, 'Comparing with your ' + group + ' skins.', tags.length < 2 && ['Is this one seasonal?', seasonPick(key, () => quizModal(queue, opt))]);
-    modal('scroll', h('div', { className: 'row2' }, h('h3', { css: 'margin-right:auto' }, 'Rate ' + L.name + ' by comparing'), h('button', { className: 'btn', onclick: leave }, 'Stop')), body);
+    modal('scroll', h('div', { className: 'row2' }, h('h3', {}, 'Rate ' + L.name + ' by comparing'), h('button', { className: 'btn', onclick: leave }, 'Stop')), body);
     if (pool.length < QUIZ_POOL) {
       duelKeys = null;
       fill(body, h('p', {}, 'You have ' + (pool.length || 'no') + ' other rated ' + group + (pool.length === 1 ? ' skin' : ' skins') + '. Rate at least ' + QUIZ_POOL + ' with stars first, so there is something to compare with.'), against(),
@@ -1333,7 +1490,7 @@
       drawStars();
       const keep = () => { data.ratings[key] = n; save(); render(); };
       const add = kind === 'outfit' && !inIt;
-      fill(body, h('div', { className: 'rcard' }, h('div', { className: 'rimg', css: 'background:linear-gradient(160deg,' + (RARITY[L.x.r] || '#4a5261') + ',#1a1c22)' }, fullPic(L)),
+      fill(body, h('div', { className: 'rcard' }, h('div', { className: 'rimg', css: 'background:' + tint(L.x) }, fullPic(L)),
         h('div', {}, h('p', { className: 'rname' }, L.name), h('p', { className: 'rsub' }, 'From your answers' + (old ? '. It was \u2605' + starText(old) + ' before' : '')), stars,
           won && h('p', { css: 'margin:0 0 6px' }, 'You put it above ' + won + '.'), lost && h('p', { css: 'margin:0 0 6px' }, 'You put it below ' + lost + '.'),
           h('p', { css: 'margin:0 0 10px' }, (asked.length < QUIZ_MIN ? 'With only ' + asked.length + ' ' + group + ' skins to compare with, this is a rough guess. ' : '') + 'Slide the stars if that looks wrong.'),
@@ -1367,7 +1524,7 @@
       duelKeys = null;
       const l = data.loadouts[i], o = lookOf((l.styles && l.styles.outfit) || l.items.outfit);
       fill(body, h('p', { css: 'font-size:16px;color:#eceef2' }, 'Replace ' + o.name + ' in slot #' + (i + 1) + '?'),
-        h('div', { className: 'duel' }, [[o, 'Goes out'], [L, 'Comes in']].map(([k, t]) => h('div', { className: 'dc' }, h('div', { className: 'dp', css: 'background:linear-gradient(160deg,' + (RARITY[k.x && k.x.r] || '#4a5261') + ',#1a1c22)' }, k.x ? fullPic(k) : ''), h('b', {}, k.name), h('small', {}, t + (rating(k.key) ? '  \u00b7  \u2605' + starText(rating(k.key)) : ''))))),
+        h('div', { className: 'duel' }, [[o, 'Goes out'], [L, 'Comes in']].map(([k, t]) => h('div', { className: 'dc' }, h('div', { className: 'dp', css: 'background:' + tint(k.x) }, k.x ? fullPic(k) : ''), h('b', {}, k.name), h('small', {}, t + (rating(k.key) ? '  \u00b7  \u2605' + starText(rating(k.key)) : ''))))),
         h('label', { className: 'ck', css: 'margin:10px 0' }, h('input', { type: 'checkbox', checked: fresh, onchange: e => { fresh = e.target.checked; } }), 'Start the slot fresh with items from the new skin\'s set (off keeps the old back bling, pickaxe and so on)'),
         h('div', { className: 'row2' }, h('button', { className: 'btn main', onclick: () => put1(i) }, 'Replace'), h('button', { className: 'btn', onclick: choose }, 'Pick another')));
     }
@@ -1399,8 +1556,7 @@
         beaten && h('p', { css: 'color:#ffd84a' }, 'You rated it below every rated ' + group + ' skin here, so you may want to leave it out.'),
         low.length > 0 && h('p', {}, (mixed ? 'None of these are rated ' + group + ' skins, so here are the lowest rated ones. Tap' : 'Your lowest rated ' + group + ' skins. Tap the one to replace') + (five.length > 2 ? ', or answer a few questions to decide.' : '.')),
         five.length > 2 && h('div', { className: 'row2', css: 'margin-bottom:10px' }, h('button', { className: 'btn' + (e < 0 && !later ? ' main' : ''), onclick: () => knockout(five) }, 'Help me choose')),
-        h('div', { className: 'pick', css: 'max-height:none' }, low.map(i => { const k = lookOf(slotLook(i)); return h('button', { className: 'tile', title: k.name, onclick: () => confirm(i) },
-          h('div', { className: 'pic', css: 'background:linear-gradient(160deg,' + (RARITY[k.x.r] || '#4a5261') + ',#1a1c22)' }, img(k.x), starBadge(k.id, k.st && k.st.key)), h('div', { className: 'tl' }, h('small', {}, '#' + (i + 1)), k.name)); })),
+        h('div', { className: 'pick' }, low.map(i => { const k = lookOf(slotLook(i)); return skinTile(k.x, { small: '#' + (i + 1), key: k.key, title: k.name, onclick: () => confirm(i) }); })),
         !mixed && same.length < slots.length && h('p', {}, many(slots.length - same.length, tags.length ? 'skin from another group' : 'seasonal skin', tags.length ? 'skins from other groups' : 'seasonal skins') + ' left off this list.'),
         (mixed ? slots : same).length > rated.length && h('p', {}, many((mixed ? slots : same).length - rated.length, 'unrated skin', 'unrated skins') + ' left off this list.'),
         h('div', { className: 'row2', css: 'margin-top:12px' }, h('button', { className: 'btn' + (later ? ' main' : ''), onclick: finish }, later ? 'Leave it out for now' : 'Leave it out')));
@@ -1410,21 +1566,29 @@
 
   // The big check: many quick pairs, then a list of ratings that don't match your picks.
   function checkModal(total, pool) {
-    const body = h('div', {}), hist = []; let looks = poolLooks('outfit', pool), pair = null, last = [];
+    const body = h('div', {}), hist = []; let looks = poolLooks('outfit', pool), pair = null, last = [], ahead = null;
     total = Math.min(total, poolStats(pool).left);
     const stop = () => { duelKeys = null; resultsModal(pool); };
     // An everyday skin that turns out to be seasonal leaves this check on the spot.
-    const retag = pool ? null : () => { looks = poolLooks('outfit', pool); step(); };
-    modal('scroll', h('div', { className: 'row2' }, h('h3', { css: 'margin-right:auto' }, 'Check my ' + poolName(pool) + ' ratings'), h('button', { className: 'btn', onclick: stop }, 'Stop and see results')), body);
+    const retag = pool ? null : () => { looks = poolLooks('outfit', pool); ahead = null; step(); };
+    modal('scroll', h('div', { className: 'row2' }, h('h3', {}, poolName(pool, true) + ' check'), h('button', { className: 'btn', onclick: stop }, 'Stop and see results')), body);
     function pick(y) { hist.push({ pair, last }); answer(pair[0], pair[1], y); save(); last = pair; step(); }
     function undo() { const x = hist.pop(); delete data.duels[pairKey(x.pair[0], x.pair[1])]; save(); pair = x.pair; last = x.last; show(); }
+    // While you look at one pair, the next one is chosen and its pictures are fetched, so there's no wait between questions.
+    function lookAhead() {
+      const k = pairKey(pair[0], pair[1]), had = data.duels[k];
+      data.duels[k] = had || '0'; ahead = nextPair(looks, poolDuels(pool), rating, pair, Math.random);
+      if (!had) delete data.duels[k];
+      if (ahead) ahead.forEach(preload);
+    }
     function show() {
-      duelKeys = pick;
+      duelKeys = pick; setTimeout(() => { if (body.isConnected) lookAhead(); }, 60);
       fill(body, duel('Which do you like better?', pair[0], pair[1], pick, hist.length > 0 && undo, null, retag),
         h('div', { className: 'bar' }, h('i', { css: 'width:' + (100 * hist.length / total) + '%' })), h('p', { css: 'text-align:center' }, 'Question ' + (hist.length + 1) + ' of ' + total + '. Every answer is saved, so you can stop any time.' + (pool ? '' : ' If a skin is seasonal, pick its season to move it to that quiz.')));
     }
     function step() {
-      const p = hist.length >= total ? null : nextPair(looks, poolDuels(pool), rating, last, Math.random);
+      const early = ahead && !(pairKey(ahead[0], ahead[1]) in data.duels) && ahead; ahead = null;
+      const p = hist.length >= total ? null : early || nextPair(looks, poolDuels(pool), rating, last, Math.random);
       if (!p) { stop(); return; }
       pair = Math.random() < 0.5 ? p : [p[1], p[0]]; show();
     }
@@ -1440,7 +1604,7 @@
     label2();
     // Keeping a rating marks the answers against it, so it isn't brought up again.
     const keep = x => { for (const d of duelList(duels)) if ((d.a === x.key || d.b === x.key) && upset(d, rating)) data.duels[d.k] = 'k' + data.duels[d.k]; save(); resultsModal(pool); };
-    modal('scroll', h('div', { className: 'row2' }, h('h3', { css: 'margin-right:auto' }, 'Do your ' + poolName(pool) + ' ratings hold up?'), h('button', { className: 'btn', onclick: compareModal }, 'Back'), h('button', { className: 'btn', onclick: () => { closeModal(); render(); } }, 'Close')),
+    modal('scroll', h('div', { className: 'row2' }, h('h3', {}, poolName(pool, true) + ' results'), h('button', { className: 'btn', onclick: compareModal }, 'Back'), h('button', { className: 'btn x', 'aria-label': 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))),
       h('p', {}, n + (n === 1 ? ' answer' : ' answers') + ' so far, covering ' + done + ' of ' + looks.length + ' rated ' + poolName(pool) + ' skins.' + (res.unsure ? ' ' + res.unsure + ' more look a little off, but need more questions to be sure.' : '')),
       res.list.length ? h('p', {}, 'These don\'t match your picks. Untick any you want to leave alone.') : h('p', { css: 'color:#c5f0d3' }, 'No ratings clearly disagree with your picks' + (done < looks.length ? ' so far.' : '.')),
       h('div', { className: 'sugs' }, res.list.map(x => { const L = lookOf(x.key), names = [...new Set(x.why)].map(k => lookOf(k).name + ' (\u2605' + starText(rating(k)) + ')');
@@ -1454,9 +1618,8 @@
 
   const RATE_KINDS = [['outfit', 'Outfits'], ['backpack', 'Back blings'], ['pickaxe', 'Pickaxes'], ['glider', 'Gliders'], ['emote', 'Emotes'], ['wrap', 'Wraps'], ['body', 'Cars']];
   function rateModal(kind) {
-    let show = 'unrated', season = '', list = [], idx = 0, active = null, view = 'card', confirmReset = false;   // active: a style key, or null for the default look
+    let show = 'unrated', season = '', list = [], idx = 0, active = null, view = 'card', confirmReset = false, trail = [];   // active: a style key, or null for the default look
     const body = h('div', {}), prog = h('span', { className: 'nums' });
-    const big = x => x.img.replace(/\/smallicon\.png$/, '/featured.png');   // the full-body render, when Epic has one
     function rebuild() {
       list = sortOutfits(ownedOf([kind]), 'newest').filter(x => {
         const id = x.i.toLowerCase();
@@ -1466,14 +1629,31 @@
         if (show === 'rated') return score(id) > 0;
         return score(id) >= +show;
       });
-      if (show !== 'all' && show !== 'unrated') list.sort((a, b) => score(b.i.toLowerCase()) - score(a.i.toLowerCase()));
-      idx = 0; active = null; draw();
+      if (show === 'unrated') { const sk = x => data.skipped[x.i.toLowerCase()] || 0; list.sort((a, b) => sk(a) - sk(b)); }   // skipped ones last, the latest skip at the very end
+      else if (show !== 'all') list = sortOutfits(list, 'rating');
+      idx = 0; active = null; trail = []; draw();
     }
-    const go = d => { idx = Math.max(0, Math.min(idx + d, list.length)); active = null; draw(); };
+    // Moving on from an unrated skin sends it to the back of the deck. Back undoes that, so a slip is easy to fix.
+    function go(d) {
+      const x = list[idx]; active = null;
+      if (d > 0) {
+        if (!x) return;
+        const id = x.i.toLowerCase(), skip = show === 'unrated' && !rating(id);
+        if (skip) { trail.push({ x, was: data.skipped[id] }); data.skipped[id] = Date.now(); list.splice(idx, 1); list.push(x); save(); }
+        else { trail.push(null); idx++; }
+      } else {
+        const t = trail.pop();
+        if (t) {
+          const id = t.x.i.toLowerCase(); if (t.was) data.skipped[id] = t.was; else delete data.skipped[id];
+          list.splice(list.lastIndexOf(t.x), 1); list.splice(idx, 0, t.x); save();
+        } else idx = Math.max(0, idx - 1);
+      }
+      draw();
+    }
     function rate(n) {
       const x = list[idx]; if (!x) return;
       if (active) { data.ratings[active] = n; save(); draw(); return; }   // a style: stay on this skin
-      data.ratings[x.i.toLowerCase()] = n; save(); go(1);
+      data.ratings[x.i.toLowerCase()] = n; delete data.skipped[x.i.toLowerCase()]; save(); go(1);
     }
     function noStyle() {
       if (!active) return;
@@ -1482,22 +1662,16 @@
       active = null; save(); draw();
     }
     function resetAll() {
-      data.ratings = {}; data.duels = {}; save(); confirmReset = false; view = 'card'; show = 'unrated';
+      data.ratings = {}; data.duels = {}; data.skipped = {}; save(); confirmReset = false; view = 'card'; show = 'unrated';
       const sel2 = modalMount.querySelector('select[aria-label=Show]'); if (sel2) sel2.value = 'unrated';
       rebuild(); status('All ratings were reset. Season tags and hidden styles were kept.');
     }
     function drawGrid() {
-      const groups = [];
-      for (let n = 10; n >= 1; n--) groups.push([n, list.filter(x => Math.round(score(x.i.toLowerCase())) === n)]);
-      groups.push([0, list.filter(x => !score(x.i.toLowerCase()))]);
-      const shown = groups.filter(([, g]) => g.length);
-      body.replaceChildren(
-        h('p', { css: 'margin:0 0 10px' }, 'Click any skin to open it and change its rating or styles.'),
-        h('div', { className: 'pick', css: 'max-height:66vh' }, shown.length ? shown.map(([n, g]) => [
-          h('div', { className: 'ghead' }, n ? '\u2605 ' + starText(n) + '  \u00b7  ' + g.length : 'Not rated  \u00b7  ' + g.length),
-          ...g.map(x => { const id = x.i.toLowerCase(); return h('button', { className: 'tile', title: x.n, onclick: () => { view = 'card'; idx = list.indexOf(x); active = null; draw(); } },
-            h('div', { className: 'pic', css: 'background:linear-gradient(160deg,' + (RARITY[x.r] || '#4a5261') + ',#1a1c22)' }, img(x), starBadge(id)),
-            h('div', { className: 'tl' }, x.n)); })]) : h('p', {}, 'Nothing here. Try another filter.')));
+      const pts = new Map(list.map(x => [x, Math.round(score(x.i.toLowerCase()))])), flatList = [];
+      for (let n = 10; n >= 0; n--) { const g = list.filter(x => pts.get(x) === n); if (g.length) flatList.push({ head: (n ? '\u2605 ' + starText(n) : 'Not rated') + '  \u00b7  ' + g.length }, ...g); }
+      const grid = h('div', { className: 'pick' });
+      fill(body, flatList.length ? grid : h('p', { className: 'none' }, 'Nothing here. Try another filter.'));
+      fillGrid(grid, flatList, x => x.head ? h('div', { className: 'ghead' }, x.head) : skinTile(x, { onclick: () => { view = 'card'; idx = list.indexOf(x); trail = []; active = null; draw(); } }));
     }
     function draw() {
       const all = ownedOf([kind]), done = all.filter(x => rating(x.i.toLowerCase())).length, total = Object.keys(data.ratings).length;
@@ -1521,34 +1695,29 @@
       if (active && !st) active = null;
       const target = st ? st.key : id, cur = rating(target), seasons = data.seasons[target] || (data.seasons[target] = []);
       const inherited = st && !seasons.length ? ownTags(id) : [];
-      const src = st && st.img ? st.img : big(x), pic = h('img', { src, alt: '' });
-      pic.addEventListener('error', () => {
-        const icon = x.img.replace(/\/smallicon\.png$/, '/icon.png');
-        if (/featured\.png$/.test(pic.src) && icon !== x.img) pic.src = icon; else if (pic.src !== x.img) pic.src = x.img;
-      });
-      pic.addEventListener('click', () => viewer(pic.src, st ? x.n + ' (' + st.n + ')' : x.n));
+      const pic = keepPic('rate', lookOf(target));
+      if (list[idx + 1]) keepPic('rate', lookOf(list[idx + 1].i.toLowerCase()));   // fetch the next picture early
       const styleTile = (key, name, imgSrc) => h('button', { className: 'stile', 'aria-pressed': String((active || null) === key), title: 'Rate the ' + name + ' look',
         onclick: () => { active = key; draw(); } },
         h('span', { className: 'sp' }, imgSrc ? h('img', { src: imgSrc, alt: '', loading: 'lazy' }) : ''), h('span', { className: 'sn' }, name), h('span', { className: 'sr' }, (rating(key || id) ? '\u2605' + starText(rating(key || id)) : 'not rated') + (ownTags(key || id).length ? ' \u00b7 ' + ownTags(key || id).map(t => t.slice(0, 3)).join(' ') : '')));
       body.replaceChildren(h('div', { className: 'rcard' },
-        h('div', { className: 'rimg', css: 'background:linear-gradient(160deg,' + (RARITY[x.r] || '#4a5261') + ',#1a1c22)' }, x.img ? pic : x.n),
+        h('button', { className: 'rimg', 'aria-label': 'See ' + x.n + ' larger', css: 'background:' + tint(x), onclick: () => viewer(pic.src, st ? x.n + ' (' + st.n + ')' : x.n) }, x.img ? pic : x.n),
         h('div', {},
           h('p', { className: 'rname' }, x.n),
-          h('p', { className: 'rsub' }, [x.r.charAt(0).toUpperCase() + x.r.slice(1), x.s ? x.s + ' set' : '', x.sr].filter(Boolean).join(' \u00b7 ') + ' \u00b7 ' + (idx + 1) + ' of ' + list.length),
-          h('p', { className: 'rsub', css: st ? 'color:#ffd84a;margin-bottom:6px' : 'margin-bottom:6px' }, st ? 'Rating the ' + st.n + ' style' : 'Rating the skin'),
-          starInput(cur, n => rate(n)),
-          h('button', { className: 'btn', css: 'margin-bottom:6px', onclick: () => quizModal([target], { back: () => rateModal(kind) }) }, 'Not sure? Compare it'),
+          h('p', { className: 'rsub' }, [x.r.charAt(0).toUpperCase() + x.r.slice(1), x.s ? x.s + ' set' : '', x.sr].filter(Boolean).join(' \u00b7 ') + ' \u00b7 ' + (show === 'unrated' ? list.slice(idx).filter(y => !rating(y.i.toLowerCase())).length + ' left' + (data.skipped[id] ? ' \u00b7 skipped before' : '') : (idx + 1) + ' of ' + list.length)),
+          styles.length > 0 && h('p', { className: 'rsub' + (st ? ' hot' : '') }, st ? 'Rating the ' + st.n + ' style' : 'Rating the skin'),
+          starInput(cur, n => rate(n), h('button', { className: 'btn', onclick: () => quizModal([target], { back: () => rateModal(kind) }) }, 'Not sure? Compare it')),
           styles.length > 0 && [h('h2', {}, 'Styles (optional)'),
             h('div', { className: 'stiles' }, styleTile(null, 'Default', x.img), ...styles.map(y => styleTile(y.key, y.n, y.img)))],
           h('h2', {}, st ? 'Seasons for the ' + st.n + ' style' : 'Seasons for this skin'),
           inherited.length > 0 && h('p', { css: 'margin:0 0 4px;color:#8a909c;font-size:12.5px' }, 'Untagged, so it counts as ' + inherited.join(', ') + ' like the skin. Tag it to give it its own seasons.'),
-          h('div', { className: 'chips' }, SEASONS.map(t => seasonChip(seasons, t, () => { save(); draw(); }))),
-          h('div', { className: 'row2', css: 'margin-top:16px' },
-            h('button', { className: 'btn', disabled: idx === 0, onclick: () => go(-1) }, '\u2190 Back'),
+          h('div', { className: 'chips one' }, SEASONS.map(t => seasonChip(seasons, t, () => { save(); draw(); }))),
+          h('div', { className: 'row2 step' },
+            h('button', { className: 'btn', disabled: idx === 0 && !trail.length, onclick: () => go(-1) }, '\u2190 Back'),
             h('button', { className: 'btn', onclick: () => go(1) }, active ? 'Next skin \u2192' : 'Skip \u2192'),
             st && h('button', { className: 'btn', onclick: noStyle }, 'I don\'t have this style'),
             cur > 0 && h('button', { className: 'btn', onclick: () => { delete data.ratings[target]; save(); draw(); } }, 'Clear rating')),
-          h('p', { className: 'keys' }, 'Tap or slide across the stars; each half star counts. Tap the picture to see it full size. Swipe left or right below the stars to change skins. Keys 1 to 9 and 0 set half stars (5 is 2.5 stars, 0 is 5 stars). Rating the skin moves to the next one. Rating a style keeps you on the same skin. With a style selected, season tags go on that style. Left and right arrows change skins. W, C, P, S and F toggle Winter, Christmas, Spring, Summer and Fall.'))));
+          h('p', { className: 'keys' }, 'Slide across the stars; each half star counts. Keys: 1 to 9 and 0 set half stars, left and right change skins, and W, C, P, S, F toggle seasons.'))));
     }
     const onKey = ev => {
       if (!modalMount.contains(body)) { document.removeEventListener('keydown', onKey, true); return; }
@@ -1581,15 +1750,16 @@
       if (view === 'grid' && show === 'unrated') { show = 'rated'; const sl = modalMount.querySelector('select[aria-label=Show]'); if (sl) sl.value = 'rated'; rebuild(); }
       draw(); } }, 'Grid view');
     const resetBtn = h('button', { className: 'btn', onclick: () => { confirmReset = true; draw(); } }, 'Reset ratings');
-    modal('', h('div', { className: 'row2' }, h('h3', { css: 'margin-right:auto' }, 'Rate skins'), prog,
+    modal('scroll ratebox', h('div', {}, h('h3', {}, 'Rate skins'), prog, viewBtn, h('button', { className: 'btn main', onclick: () => { closeModal(); render(); } }, 'Done')),
+      h('div', { className: 'filters' },
         h('select', { 'aria-label': 'What to rate', onchange: ev => { kind = ev.target.value; rebuild(); } }, RATE_KINDS.map(([v, t]) => h('option', { value: v, selected: v === kind }, t))),
         h('select', { 'aria-label': 'Show', onchange: ev => { show = ev.target.value; rebuild(); } },
           [['unrated', 'Not rated yet'], ['rated', 'Rated'], ['all', 'All'], ['8', '4 stars and up'], ['5', '2.5 stars and up']].map(([v, t]) => h('option', { value: v }, t))),
-        seasonSelect(season, v => { season = v; rebuild(); }),
-        viewBtn, resetBtn,
-        h('label', { className: 'ck', title: 'Show a style row on skins that have styles, and pick styles in loadouts' }, h('input', { type: 'checkbox', checked: useStyles(), onchange: ev => { put('lo.useStyles', ev.target.checked); active = null; draw(); } }), 'Styles'),
-        h('button', { className: 'btn main', onclick: () => { closeModal(); render(); } }, 'Done')),
-      body);
+        seasonSelect(season, v => { season = v; rebuild(); })),
+      body,
+      h('div', { className: 'row2 foot' },
+        h('label', { className: 'ck', title: 'Show a style row on skins that have styles, and pick styles in loadouts' }, h('input', { type: 'checkbox', checked: useStyles(), onchange: ev => { setUseStyles(ev.target.checked); active = null; draw(); } }), 'Styles'),
+        resetBtn));
     rebuild();
   }
 
@@ -1607,10 +1777,10 @@
     const u = usage(), list = newIds().map(item).sort((a, b) => a.k.localeCompare(b.k) || a.n.localeCompare(b.n));
     const slotFor = (l, x) => SECTIONS.flatMap(([, ls]) => ls).find(([k, , kinds]) => kinds.includes(x.k) && !l.items[k]);
     modal('', h('h3', {}, 'New since your last update'),
-      h('p', {}, 'Click an outfit to put it in the next empty loadout. Click anything else to add it to the loadout you have open (#' + (sel + 1) + ').'),
+      h('p', {}, 'Pick an outfit to put it in the next empty loadout. Pick anything else to add it to loadout #' + (sel + 1) + '.'),
       h('div', { className: 'pick' }, list.map(x => {
         const id = x.i.toLowerCase(), used = u[id] || [];
-        return h('button', { className: 'tile', title: x.n + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => {
+        return skinTile(x, { small: (SECTIONS.flatMap(([, ls]) => ls).find(([, , kinds]) => kinds.includes(x.k)) || [, x.k])[1].replace(/ 1$/, ''), badge: used.length > 0 && 'in ' + used.length, title: x.n + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => {
           if (x.k === 'outfit') {
             const i = nextEmpty(true);
             if (i < 0) { placeModal(lookKey(id), newModal); return; }
@@ -1619,11 +1789,10 @@
             const l = data.loadouts[sel], slot = slotFor(l, x) || SECTIONS.flatMap(([, ls]) => ls).find(([, , kinds]) => kinds.includes(x.k));
             assignItem(l, slot[0], id);
           }
-          save(); closeModal(); render();
-        } }, h('div', { className: 'pic', css: 'background:linear-gradient(160deg,' + (RARITY[x.r] || '#4a5261') + ',#1a1c22)' }, img(x), used.length > 0 && h('span', { className: 'badge' }, 'in ' + used.length)),
-          h('div', { className: 'tl' }, h('small', {}, (SECTIONS.flatMap(([, ls]) => ls).find(([, , kinds]) => kinds.includes(x.k)) || [, x.k])[1].replace(/ 1$/, '')), x.n));
+          save(); closeModal(); openLoadout(sel);
+        } });
       })),
-      h('div', { className: 'row2' }, list.some(x => x.k === 'outfit') && h('button', { className: 'btn main', onclick: () => quizModal(list.filter(x => x.k === 'outfit').map(x => x.i.toLowerCase()), { place: true, back: newModal }) }, 'Rate new skins by comparing'), h('button', { className: 'btn', onclick: closeModal }, 'Close')));
+      h('div', { className: 'row2' }, list.some(x => x.k === 'outfit') && h('button', { className: 'btn main', onclick: () => quizModal(list.filter(x => x.k === 'outfit').map(x => x.i.toLowerCase()), { place: true, back: newModal }) }, 'Rate new skins by comparing')));
   }
 
   function autoFillModal() {
@@ -1631,17 +1800,17 @@
     const u = usage(), unused = ownedOf(['outfit']).filter(o => !u[o.i.toLowerCase()]).length;
     const n = Math.min(empty, unused);
     let how = 'rating', withSet = true;
-    modal('small', h('h3', {}, 'Auto-fill ' + n + ' empty loadouts'),
-      h('p', {}, 'Each empty loadout gets one of your unused outfits. Loadouts you already set up are not touched.' + (data.seasonal ? ' Seasonal slots 1 to 15 are left alone.' : '')),
-      h('div', { className: 'row2' }, 'Order:', h('select', { 'aria-label': 'Order', onchange: e => { how = e.target.value; } },
+    modal('small', h('h3', {}, n ? 'Auto-fill ' + n + ' empty loadouts' : 'Nothing to auto-fill'),
+      h('p', {}, !empty ? 'Every loadout already has an outfit.' : 'Each empty loadout gets one of your unused outfits. Loadouts you already set up are not touched.' + (data.seasonal ? ' Seasonal slots 1 to 15 are left alone.' : '')),
+      n > 0 && h('div', { className: 'row2' }, 'Order:', h('select', { 'aria-label': 'Order', onchange: e => { how = e.target.value; } },
         [['rating', 'Highest rated first'], ['newest', 'Newest outfits first'], ['oldest', 'Oldest first'], ['rarity', 'Rarity'], ['set', 'Grouped by set'], ['name', 'A to Z']].map(([v, t]) => h('option', { value: v }, t)))),
-      h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: true, onchange: e => { withSet = e.target.checked; } }), 'Also add matching back bling, pickaxe, glider and more from each outfit\'s set'),
-      h('div', { className: 'row2' }, h('button', { className: 'btn main', disabled: !n, onclick: () => {
+      n > 0 && h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: true, onchange: e => { withSet = e.target.checked; } }), 'Also add matching back bling, pickaxe, glider and more from each outfit\'s set'),
+      h('div', { className: 'row2' }, n > 0 && h('button', { className: 'btn main', onclick: () => {
         const list = sortOutfits(ownedOf(['outfit']).filter(o => !u[o.i.toLowerCase()]), how);
         let k = 0;
         data.loadouts.forEach((l, i) => { if (!isSeasonal(i) && !l.items.outfit && k < list.length) { setOutfit(l, list[k++].i.toLowerCase()); if (withSet) fillFromSet(l); } });
         save(); closeModal(); status(k + ' loadouts filled. Use Backup first next time if you want a way back.'); render();
-      } }, 'Fill ' + n), h('button', { className: 'btn', onclick: closeModal }, 'Cancel')));
+      } }, 'Fill ' + n), h('button', { className: 'btn', onclick: closeModal }, n ? 'Cancel' : 'OK')));
   }
 
   function moveModal(i) {
@@ -1668,12 +1837,12 @@
     const ta = h('textarea', { placeholder: 'https://fortnite.gg/my-locker?items=...', 'aria-label': 'Locker link', css: 'height:110px' });
     const o = owned;
     const kinds = catalog ? [['Outfits', ['outfit']], ['Back blings', ['backpack']], ['Pickaxes', ['pickaxe']], ['Gliders', ['glider']], ['Emotes and more', ['emote', 'emoji', 'spray', 'toy']], ['Wraps', ['wrap']], ['Car parts', ['body', 'decal', 'wheel', 'trail', 'boost']], ['Instruments', ['guitar', 'bass', 'drum', 'mic', 'keytar', 'aura']]] : [];
-    modal('small', h('h3', {}, 'Your locker'),
+    modal('small scroll', h('h3', {}, 'Your locker'),
       o ? h('p', {}, 'Last read ' + new Date(o.updated).toLocaleString() + '.') : h('p', {}, 'No locker loaded yet.'),
       kinds.length > 0 && o && h('div', { className: 'stat' }, kinds.map(([t, k]) => h('div', {}, h('b', {}, String(ownedOf(k).length)), t))),
       h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: get('lo.autoAdd', true), onchange: e => put('lo.autoAdd', e.target.checked) }),
         'When new cosmetics come in, put new outfits in empty loadouts and add new set items to loadouts with that outfit'),
-      h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: useStyles(), onchange: e => { put('lo.useStyles', e.target.checked); render(); } }),
+      h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: useStyles(), onchange: e => { setUseStyles(e.target.checked); render(); } }),
         'Use styles: rate each style of a skin separately and pick a style for each loadout slot'),
       h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: get('lo.autoCheck', true), onchange: e => put('lo.autoCheck', e.target.checked) }),
         'If the Companion is still signed in to Epic and this locker is over ' + STALE_HOURS + ' hours old, refresh it by itself when I open fortnite.gg/locker'),
@@ -1683,8 +1852,7 @@
       ta,
       h('div', { className: 'row2' },
         h('button', { className: 'btn main', onclick: async () => { const p = lockerParam(ta.value); if (!p) { status('That is not a fortnite.gg locker link with items in it.', true); closeModal(); return; } closeModal(); await doImport(p); } }, 'Read link'),
-        h('button', { className: 'btn', onclick: async () => { closeModal(); busy = true; try { await loadCatalog(true); status('Catalog reloaded.'); } catch (e) { status('Catalog reload failed (' + e.message + ').', true); } busy = false; render(); } }, 'Reload catalog'),
-        h('button', { className: 'btn', onclick: closeModal }, 'Close')));
+        h('button', { className: 'btn', onclick: async () => { closeModal(); busy = true; try { await loadCatalog(true); status('Catalog reloaded.'); } catch (e) { status('Catalog reload failed (' + e.message + ').', true); } busy = false; render(); } }, 'Reload catalog')));
   }
 
   function backupModal() {
@@ -1705,6 +1873,7 @@
         if (j.seasons && typeof j.seasons === 'object') data.seasons = Object.fromEntries(Object.entries(j.seasons).map(([k, v]) => [k.toLowerCase(), (Array.isArray(v) ? v : []).filter(t => SEASONS.includes(t))]));
         const flatKeys = (o, t) => { if (o && typeof o === 'object') for (const k in o) applyFlat(t + ':' + k, t === 'a' ? JSON.stringify([o[k].season, o[k].year, o[k].saved, o[k].loadouts]) : String(o[k])); };
         if (j.duels) data.duels = {}; flatKeys(j.duels, 'd');
+        if (j.skipped) data.skipped = {}; flatKeys(j.skipped, 'k');
         if (j.archive) data.archive = {}; flatKeys(j.archive, 'a');
         if (j.version >= 3) applyFlat('g:seasonal', j.seasonal ? JSON.stringify([j.seasonal.season, j.seasonal.year, j.seasonal.skip || '']) : null);
         save(); closeModal(); status('Backup restored.'); render();
@@ -1715,12 +1884,11 @@
       h('textarea', { readOnly: true, value: text || 'No loadouts set up yet.', 'aria-label': 'Loadout list' }),
       h('div', { className: 'row2' },
         h('button', { className: 'btn main', onclick: () => {
-          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ version: 3, exported: new Date().toISOString(), loadouts: data.loadouts, ratings: data.ratings, seasons: data.seasons, noStyle: data.noStyle, duels: data.duels, archive: data.archive, seasonal: data.seasonal }, null, 1)], { type: 'application/json' })), download: 'fortnite-loadouts.json' });
+          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ version: 3, exported: new Date().toISOString(), loadouts: data.loadouts, ratings: data.ratings, seasons: data.seasons, noStyle: data.noStyle, duels: data.duels, skipped: data.skipped, archive: data.archive, seasonal: data.seasonal }, null, 1)], { type: 'application/json' })), download: 'fortnite-loadouts.json' });
           root.append(a); a.click(); a.remove();
         } }, 'Download backup'),
         h('button', { className: 'btn', onclick: () => file.click() }, 'Restore from file'), file,
-        h('button', { className: 'btn', onclick: async e => { try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; } catch (x) { root.querySelector('textarea').select(); } } }, 'Copy list'),
-        h('button', { className: 'btn', onclick: closeModal }, 'Close')));
+        h('button', { className: 'btn', onclick: async e => { try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; } catch (x) { root.querySelector('textarea').select(); } } }, 'Copy list')));
   }
 
   const ready = () => { attach(); render(); watchCompanion(); if (syncCfg) syncNow(false); if (/^#organizer$/i.test(location.hash)) openApp(); };
