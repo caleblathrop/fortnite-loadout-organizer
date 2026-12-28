@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      4.2
+// @version      4.3
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -1971,26 +1971,28 @@
   }
   const mins = n => n * 3 < 90 ? 'a minute' : n * 3 < 3300 ? Math.round(n * 3 / 60) + ' min' : (n * 3 / 3600).toFixed(1).replace('.0', '') + ' hr';
 
-  function rankMenu(pool) {
+  function rankMenu(pool, note) {
     const looks = poolLooks('outfit', pool), keys = looks.filter(k => !isOut(k)), gone = looks.length - keys.length, name = poolName(pool), answers = Object.keys(poolDuels(pool)).length;
     const left = ownedOf(['outfit']).filter(x => { const id = x.i.toLowerCase(); return [id, ...stylesOf(id).map(y => y.key)].some(k => inPool(k, pool)); }).length - new Set(looks.map(k => k.split('|')[0])).size, extra = keys.length - new Set(keys.map(k => k.split('|')[0])).size;
     let sure = false;
     const again = h('button', { className: 'btn', onclick: () => {
       if (!sure) { sure = true; again.textContent = 'Tap again to forget ' + many(answers, 'answer', 'answers'); return; }
+      const before = { duels: clone(data.duels), ranks: clone(data.ranks) };
       for (const k in poolDuels(pool)) delete data.duels[k];
       for (const k in data.ranks) if (k.startsWith((pool || 'Everyday') + ' ')) delete data.ranks[k];
-      save(); rankMenu(pool);
+      save(); rankMenu(pool, h('div', { className: 'note newbar', css: 'margin:0 0 12px', 'data-redo': '1' }, h('span', { css: 'flex:1 1 200px' }, 'Ready to redo. ' + many(answers, 'answer', 'answers') + ' forgotten.'), h('button', { className: 'btn', onclick: () => { Object.assign(data, clone(before)); save(); rankMenu(pool); } }, 'Undo')));
     } }, 'Start over');
     const seasonal = ownedOf(['outfit']).filter(x => lookTags(x.i.toLowerCase()).length).length, stand = pool ? versionList().filter(v => lookTags(v.key).includes(pool) && standsIn(v.key, pool)).length : 0;
     modal('scroll small', h('div', {}, h('h3', {}, 'Rank my ' + name + ' skins'), h('button', { className: 'btn', onclick: compareModal }, 'Back')),
-      h('p', {}, many(keys.length, 'rated skin', 'rated skins') + ' in this ranking' + (extra ? ', including ' + many(extra, 'variant that gets its own slot', 'variants that get their own slots') : '') + '.' + (left > 0 ? ' ' + many(left, 'unrated one is', 'unrated ones are') + ' left out.' : '') + ' Pick how far to go. Every answer is saved, so stop whenever you like, and answers count toward the other choices too.'),
+      h('p', {}, many(keys.length, 'rated skin', 'rated skins') + ' in this ranking' + (extra ? ', including ' + many(extra, 'variant that gets its own slot', 'variants that get their own slots') : '') + '.' + (left > 0 ? ' ' + many(left, 'unrated one is', 'unrated ones are') + ' left out.' : '') + ' Pick how far to go. Every answer is saved, so stop whenever you like, and answers count toward the other choices too.' + (useStyles() ? ' Each skin is in here once, as its highest rated ' + (pool || 'non-seasonal') + ' version, unless you gave a variant its own slot.' : '')),
+      note, answers > 0 && h('div', { className: 'pool', 'data-again': '1' }, h('span', { className: 'st' }, h('b', {}, 'Redo it from scratch'), h('small', {}, 'Forgets the ' + many(answers, 'answer', 'answers') + ' and finished lists for these skins. Your stars, season tags and slots stay.')), again),
       h('div', {}, rankGoals(pool, keys.length).map(goal => {
         const s = rankNow(pool, goal, keys), n = s.done ? 0 : Math.max(1, rankNow(pool, goal, keys, true));
         return h('div', { className: 'pool', 'data-goal': goal.type }, h('span', { className: 'st' }, h('b', {}, goal.t), h('small', {}, goal.d), h('small', { css: 'color:var(--gold)' }, s.done ? 'Done' : 'About ' + n + (n === 1 ? ' question' : ' questions') + (answers ? ' left' : '') + ', ' + mins(n))),
           h('button', { className: 'btn main', onclick: () => s.done ? rankResult(pool, goal) : rankRun(pool, goal) }, s.done ? 'See it' : answers ? 'Continue' : 'Start'));
       })),
       seasonal > 0 && !(pool && !stand) && h('p', {}, pool ? many(stand, 'swap comes', 'swaps come') + ' in through ' + (stand === 1 ? 'its' : 'their') + ' regular skin\'s slot, so ' + (stand === 1 ? 'it isn\'t' : 'they aren\'t') + ' ranked here.' : 'Someone missing? ' + many(seasonal, 'skin is', 'skins are') + ' marked seasonal and left out.'),
-      h('div', { className: 'row2' }, h('button', { className: 'btn', 'data-leave': '1', onclick: () => leaveModal(pool, () => rankMenu(pool)) }, 'Leave skins out' + (gone ? ' \u00b7 ' + gone : '')), seasonal > 0 && h('button', { className: 'btn', onclick: () => tagsModal(() => rankMenu(pool)) }, 'Check seasonal skins'), stand > 0 && h('button', { className: 'btn', onclick: () => versionsModal() }, 'Swaps'), answers > 0 && again));
+      h('div', { className: 'row2' }, h('button', { className: 'btn', 'data-leave': '1', onclick: () => leaveModal(pool, () => rankMenu(pool)) }, 'Leave skins out' + (gone ? ' \u00b7 ' + gone : '')), seasonal > 0 && h('button', { className: 'btn', onclick: () => tagsModal(() => rankMenu(pool)) }, 'Check seasonal skins'), stand > 0 && h('button', { className: 'btn', onclick: () => versionsModal() }, 'Swaps')));
   }
 
   function rankRun(pool, goal) {
