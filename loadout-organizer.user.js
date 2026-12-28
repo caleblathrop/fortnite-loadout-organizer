@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      3.8
+// @version      3.9
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -595,7 +595,7 @@
   .duel{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:820px;margin:0 auto}
   .dc{display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;min-width:0}.dc b{font-size:15px;line-height:1.3;overflow-wrap:anywhere}.dc small{color:var(--dim)}.dc select{max-width:100%}
   .dp{height:min(50vh,420px);outline:3px solid transparent;transition:outline-color .1s,transform .1s}button.dp:active{outline-color:var(--gold);transform:scale(.985)}
-  .dz{color:var(--soft);font-size:13px;padding:4px 10px;text-decoration:underline}.dzs{display:flex;justify-content:center}
+  .dz{color:var(--soft);font-size:13px;padding:4px 10px;text-decoration:underline}.dzs{display:flex;justify-content:center}.rt>p{margin-bottom:13px}
   .bar{height:6px;border-radius:3px;background:var(--btn);overflow:hidden;margin:14px auto 8px;max-width:820px}.bar i{display:block;height:100%;background:var(--gold)}
   .pool,.sug{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}.sug{flex-wrap:nowrap;gap:11px}
   .pool .st,.sug .st{flex:1 1 170px;min-width:0;display:flex;flex-direction:column}.pool b,.sug b{font-size:15px}.pool small,.sug small{color:var(--dim);font-size:12.5px}
@@ -1905,7 +1905,7 @@
     if (!kept || kept.keys.join() !== order.join()) { const inn = new Set(order); data.ranks[rankId(pool, goal)] = { n: goal.n || 0, keys: order, rest: keys.filter(k => !inn.has(k)), at: Date.now() }; save(); }
     const inn = new Set(order), rest = keys.filter(k => !inn.has(k)).sort((a, b) => rating(b) - rating(a)), acts = h('div', {}), grid = h('div', { className: 'pick' });
     const title = goal.type === 'cut' ? 'Your ' + order.length + ' everyday skins' : (goal.type === 'top' ? 'Top ' + order.length : 'Full order') + ': ' + (pool || 'Everyday');
-    const tileFor = x => x.head ? h('div', { className: 'ghead' }, x.head) : skinTile(lookOf(x.k).x, { key: x.k, small: x.i ? '#' + x.i : '', onclick: () => { const L = lookOf(x.k); viewer(L.st && L.st.img ? L.st.img : L.x.img.replace(/\/smallicon\.png$/, '/featured.png'), L.name); } });
+    const tileFor = x => x.head ? h('div', { className: 'ghead' }, x.head) : skinTile(lookOf(x.k).x, { key: x.k, small: x.i ? '#' + x.i : '', onclick: () => { if (goal.type === 'cut') { retestModal(x.k.split('|')[0], () => rankResult(pool, goal)); return; } const L = lookOf(x.k); viewer(L.st && L.st.img ? L.st.img : L.x.img.replace(/\/smallicon\.png$/, '/featured.png'), L.name); } });
     function undoable(text, before) {
       fill(acts, h('div', { className: 'note', css: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, h('span', { css: 'flex:1 1 200px' }, text), h('button', { className: 'btn', onclick: () => { Object.assign(data, clone(before)); save(); render(); draw(); } }, 'Undo')));
       save(); render(); drawGrid();
@@ -1954,8 +1954,71 @@
       });
     }
     modal('scroll', h('div', {}, h('h3', {}, title), h('button', { className: 'btn', onclick: () => rankMenu(pool) }, 'Back'), h('button', { className: 'btn x', 'aria-label': 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))),
-      goal.type === 'cut' && h('p', {}, 'Who is in is settled. Inside each group they\'re only sorted by stars.'), acts, h('div', { className: 'row2', css: 'margin-bottom:10px' }, h('button', { className: 'btn', 'data-leave': '1', onclick: () => leaveModal(pool, () => rankResult(pool, goal)) }, 'Leave some out')), grid);
+      goal.type === 'cut' && h('p', {}, 'Who is in is settled. Inside each group they\'re only sorted by stars. Tap a skin to retest it.'), acts, h('div', { className: 'row2', css: 'margin-bottom:10px' }, h('button', { className: 'btn', 'data-leave': '1', onclick: () => leaveModal(pool, () => rankResult(pool, goal)) }, 'Leave some out')), grid);
     draw();
+  }
+
+  // ---------- Retest one skin ----------
+  // Checks one skin against the ones right at the cutoff. If it isn't in, beating anyone who is earns it that place.
+  // If it is in, it keeps its place unless someone who isn't beats it.
+  const CUT = 'Everyday cut', RETEST = 8;
+  function cutPlace(id) {   // null: no finished list, or this skin isn't part of it
+    const r = data.ranks[CUT]; if (!r) return null; const at = k => k.split('|')[0] === id, a = r.keys.find(at), b = r.rest.find(at);
+    return a ? { key: a, inn: true } : b ? { key: b, inn: false } : null;
+  }
+  function retestModal(id, back) {
+    const place = cutPlace(id), n = data.ranks[CUT] ? data.ranks[CUT].keys.length : 0, L = place && lookOf(place.key), name = place && shortName(place.key), body = h('div', { className: 'rt' });
+    const done = () => { duelKeys = null; back(); };
+    modal('scroll', h('div', {}, h('h3', {}, 'Your ' + (n || regularSlots())), h('button', { className: 'btn', onclick: done }, 'Back')), body);
+    if (!place || isOut(id)) {
+      fill(body, h('p', {}, isOut(id) ? item(id).n + ' is one you left out of your slots, so it isn\'t in the running.' : !n ? 'Finish \u201cWho makes my ' + regularSlots() + ' slots\u201d first. Then you can retest any skin on it.' : item(id).n + ' isn\'t in the finished ranking. Only rated everyday skins are.'),
+        h('div', { className: 'row2' }, isOut(id) ? h('button', { className: 'btn main', onclick: () => { setOut(id, false); save(); if (cutPlace(id)) retestModal(id, back); else rankMenu(''); } }, 'Bring it back') : h('button', { className: 'btn main', onclick: () => rankMenu('') }, 'Go to the ranking')));
+      return;
+    }
+    const net = {}; for (const d of duelList(data.duels)) { const w = d.y - 0.5; net[d.a] = (net[d.a] || 0) + w; net[d.b] = (net[d.b] || 0) - w; }
+    const weak = (a, b) => rating(a) - rating(b) || (net[a] || 0) - (net[b] || 0), ok = k => !isOut(k) && ownedSet.has(k.split('|')[0]) && inPool(k, '');
+    const foes = place.inn ? data.ranks[CUT].rest.filter(ok).sort((a, b) => weak(b, a)) : data.ranks[CUT].keys.filter(ok).sort(weak), line = foes.slice(0, RETEST);
+    function intro() {
+      duelKeys = null;
+      fill(body, h('div', { className: 'vhead' }, lookPic(place.key), h('div', {}, h('b', {}, name), h('p', {}, place.inn ? 'In your ' + n + '.' : 'Not in your ' + n + '.'))),
+        h('p', {}, place.inn ? 'Compare it with the best skins that didn\'t make it. If one of them wins, it can take this place.' : 'Compare it with the skins that only just made it. If it beats one, it can take that place.'),
+        h('div', { className: 'row2' }, h('button', { className: 'btn main', disabled: !line.length, onclick: () => ask(0, []) }, 'Retest \u00b7 up to ' + many(line.length, 'question', 'questions')),
+          h('button', { className: 'btn', onclick: () => { setOut(id, true); save(); done(); } }, 'Leave it out')));
+    }
+    function ask(i, was) {
+      if (i >= line.length) { result(null, was); return; }
+      const foe = line[i], pk = pairKey(place.key, foe);
+      const pick = y => { const old = data.duels[pk]; answer(place.key, foe, y); save(); const log = [...was, [pk, old]]; if (place.inn ? y === 0 : y === 1) result(foe, log); else ask(i + 1, log); };
+      const undo = was.length > 0 && (() => { const [k, old] = was[was.length - 1]; if (old === undefined) delete data.duels[k]; else data.duels[k] = old; save(); ask(i - 1, was.slice(0, -1)); });
+      duelKeys = pick; if (line[i + 1]) preload(line[i + 1]);
+      fill(body, duel('Which do you like better?', place.key, foe, pick, undo), h('p', { css: 'text-align:center' }, 'Question ' + (i + 1) + ' of up to ' + line.length));
+    }
+    function result(foe, log) {
+      duelKeys = null;
+      const again = h('button', { className: 'btn', onclick: () => ask(0, []) }, 'Test again');
+      if (!foe) { fill(body, h('p', { css: 'font-size:16px;color:#eceef2' }, name + (place.inn ? ' keeps its place in your ' : ' stays out of your ') + n + '.'), h('p', {}, place.inn ? 'None of the best skins outside the list beat it.' : 'It didn\'t beat any of the skins that only just made it.'), h('div', { className: 'row2' }, h('button', { className: 'btn main', onclick: done }, 'Done'), again)); return; }
+      const up = place.inn ? foe : place.key, down = place.inn ? place.key : foe, U = lookOf(up), D = lookOf(down);
+      fill(body, h('p', { css: 'font-size:16px;color:#eceef2' }, shortName(up) + ' beat ' + shortName(down) + '. Give it that place in your ' + n + '?'),
+        h('div', { className: 'duel' }, [[D, 'Goes out'], [U, 'Comes in']].map(([k, t]) => h('div', { className: 'dc' }, h('div', { className: 'dp', css: 'background:' + tint(k.x) }, fullPic(k)), h('b', {}, k.name), h('small', {}, t)))),
+        h('div', { className: 'row2', css: 'margin-top:10px' }, h('button', { className: 'btn main', onclick: () => trade(up, down, log) }, 'Trade places'), h('button', { className: 'btn', onclick: done }, 'Keep it as it was'), again));
+    }
+    function trade(up, down, log) {
+      const before = { duels: clone(data.duels), ranks: clone(data.ranks), loadouts: clone(data.loadouts) }, r = data.ranks[CUT], fresh = new Set(log.map(x => x[0]));
+      r.keys = r.keys.map(k => k === down ? up : k); r.rest = r.rest.map(k => k === up ? down : k); r.at = Date.now();
+      // You changed your mind about this skin, so its older answers go, and any exact order has to place it again.
+      for (const k in data.duels) if (!fresh.has(k) && k.split('~').includes(place.key)) delete data.duels[k];
+      for (const t of ['all', 'top']) { const o = data.ranks['Everyday ' + t]; if (o) { o.keys = o.keys.filter(k => k !== place.key); o.rest = o.rest.filter(k => k !== place.key); } }
+      save(); render();
+      const slot = data.loadouts.findIndex((l, i) => i >= slotFrom() && !isShuffle(i) && homeId(l) === down.split('|')[0]), has = data.loadouts.some(l => homeId(l) === up.split('|')[0]);
+      const undo = h('button', { className: 'btn', onclick: () => { Object.assign(data, clone(before)); save(); render(); retestModal(id, back); } }, 'Undo');
+      const show = (text, ...btns) => fill(body, h('p', { css: 'font-size:16px;color:#eceef2' }, text), h('div', { className: 'row2' }, btns, undo));
+      if (slot < 0 || has) { show(shortName(up) + ' is in your ' + n + ' now, and ' + shortName(down) + ' is out.', h('button', { className: 'btn main', onclick: done }, 'Done')); return; }
+      show(shortName(up) + ' is in your ' + n + ' now. ' + shortName(down) + ' still has slot #' + (slot + 1) + '.', h('button', { className: 'btn main', onclick: () => {
+        const l = data.loadouts[slot] = blank(), uid = up.split('|')[0]; setOutfit(l, uid); l.tags = []; if (up !== uid) (l.styles || (l.styles = {})).outfit = up; else if (l.styles) delete l.styles.outfit; fillFromSet(l); save(); render();
+        show(shortName(up) + ' is in slot #' + (slot + 1) + ', with items from its own set. Change loadout ' + (slot + 1) + ' in Fortnite to match.', h('button', { className: 'btn main', onclick: done }, 'Done'));
+      } }, 'Put it in slot #' + (slot + 1)), h('button', { className: 'btn', onclick: done }, 'Not now'));
+    }
+    intro();
   }
 
   // One skin against others until its rating is clear. queue: looks to do in a row.
@@ -2250,7 +2313,10 @@
           (st || cur > 0 || kind === 'outfit') && h('div', { className: 'row2 extra' }, kind === 'outfit' && h('button', { className: 'btn', 'data-swap': '1', onclick: () => {
               const keep = [...modalMount.childNodes], here = modalRedraw;
               swapModal(target, () => { modalMount.replaceChildren(...keep); document.addEventListener('keydown', onKey, true); modalRedraw = here; draw(); });
-            } }, swapText(target)), kind === 'outfit' && h('button', { className: 'btn', 'data-out': '1', 'aria-pressed': String(isOut(id)), onclick: () => { setOut(id, !isOut(id)); save(); draw(); } }, isOut(id) ? 'Left out of my slots \u00b7 bring back' : 'Leave out of my slots'), st && h('button', { className: 'btn', onclick: noStyle }, 'I don\'t have this style'),
+            } }, swapText(target)), kind === 'outfit' && cutPlace(id) && !isOut(id) && !tagsOf(id).length && h('button', { className: 'btn', 'data-retest': '1', onclick: () => {
+              const keep = [...modalMount.childNodes], here = modalRedraw;
+              retestModal(id, () => { modalMount.replaceChildren(...keep); document.addEventListener('keydown', onKey, true); modalRedraw = here; draw(); });
+            } }, (cutPlace(id).inn ? 'In' : 'Not in') + ' your ' + data.ranks[CUT].keys.length + ' \u00b7 retest'), kind === 'outfit' && h('button', { className: 'btn', 'data-out': '1', 'aria-pressed': String(isOut(id)), onclick: () => { setOut(id, !isOut(id)); save(); draw(); } }, isOut(id) ? 'Left out of my slots \u00b7 bring back' : 'Leave out of my slots'), st && h('button', { className: 'btn', onclick: noStyle }, 'I don\'t have this style'),
             cur > 0 && h('button', { className: 'btn', onclick: () => { delete data.ratings[target]; save(); draw(); } }, 'Clear rating')),
           h('div', { className: 'row2 step' },
             !finding && [h('button', { className: 'btn', disabled: idx === 0 && !trail.length, onclick: () => go(-1) }, '\u2190 Back'),
