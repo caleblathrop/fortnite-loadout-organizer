@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      3.2
+// @version      3.3
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -562,11 +562,11 @@
   .mh{position:sticky;top:0;z-index:3;background:var(--panel);display:flex;align-items:center;gap:8px;padding:14px 0 10px}.mh h3{flex:1;min-width:0;font-size:18px;line-height:1.3}
   .pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));grid-auto-rows:max-content;gap:10px}
   .ghead{grid-column:1/-1;font-weight:800;color:var(--gold);margin:8px 0 0;font-size:15px}
-  .filters{display:flex;gap:8px}.foot{border-top:1px solid var(--line);padding-top:12px;justify-content:space-between}
+  .filters{display:flex;gap:8px}.find{flex:1 1 200px}.findbtn{display:none}.finding .findbtn .ic:first-child,.filters:not(.finding) .findbtn .ic:last-child{display:none}.foot{border-top:1px solid var(--line);padding-top:12px;justify-content:space-between}
   .rcard{display:grid;grid-template-columns:minmax(240px,340px) minmax(0,1fr);gap:24px;align-items:start}
   .rimg{height:400px;position:relative;cursor:zoom-in}
   .rname{font-size:23px;font-weight:800;line-height:1.25;color:var(--text)!important}.rsub{margin:3px 0 0;color:var(--dim)!important}.rsub.hot{color:var(--gold)!important}.rcard .srow{margin:10px 0 4px}
-  .rcard h2{margin:18px 0 8px}.rcard .chips+.row2{margin-top:16px}.keys{color:var(--dim)!important;font-size:12.5px;margin-top:14px}
+  .rcard h2{margin:18px 0 8px}.rcard .extra,.rcard .step{margin-top:14px}.keys{color:var(--dim)!important;font-size:12.5px;margin-top:14px}
   .stiles{display:flex;flex-wrap:wrap;gap:9px}
   .stile{width:96px;border-radius:10px;background:var(--card);border:2px solid var(--line);text-align:left;overflow:hidden}.stile[aria-pressed=true]{border-color:var(--gold)}
   .stile span{display:block}.stile .sp{height:68px;background:var(--btn)}.stile .sp img{width:100%;height:100%;object-fit:contain}
@@ -627,7 +627,7 @@
     .box,.box.small,.box.ratebox{width:100%;max-height:none;height:100%;border-radius:0;padding:0 14px calc(env(safe-area-inset-bottom,0px) + 22px)}
     .mh{padding:8px 0;margin:0 -14px;padding-inline:14px 8px;border-bottom:1px solid var(--line)}.mh h3{font-size:17px}
     .box .row2>select{flex:1 1 40%}.box .row2>input[type=search]{flex:1 1 100%}
-    .filters{display:grid;grid-template-columns:.82fr 1.12fr 1fr;gap:6px}.filters select{padding-inline:6px;font-size:14px!important}
+    .filters{display:grid;grid-template-columns:.78fr 1.1fr 1.02fr 44px;gap:5px}.find::-webkit-search-cancel-button{display:none}.filters.finding{grid-template-columns:minmax(0,1fr) 44px}.filters:not(.finding) .find,.finding select{display:none}.findbtn{display:grid;place-items:center}.filters select{padding-inline:5px;font-size:13.5px!important}
     .rcard{grid-template-columns:minmax(0,1fr);gap:10px}.rimg{height:min(32vh,280px)}.rname{font-size:21px}.rcard .srow{margin:8px 0 2px}.rcard h2{margin:14px 0 7px}
     .star{font-size:clamp(50px,15.4vw,62px)}.stars{gap:clamp(3px,1.4vw,7px)}.slabel{font-size:18px;min-width:6em}
     .step{position:sticky;bottom:calc(-22px - env(safe-area-inset-bottom,0px));background:var(--panel);margin-inline:-14px;padding:10px 14px;border-top:1px solid var(--line)}.step .btn{flex:1 1 auto}
@@ -751,7 +751,7 @@
   const phone = () => mq.matches;
   const ICONS = {
     list: 'M4 6h16M4 12h16M4 18h16', star: 'M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z', compare: 'M4 5h6v14H4zM14 5h6v14h-6z',
-    season: 'M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9', more: 'M4.6 12h.8M11.6 12h.8M18.6 12h.8', close: 'M6 6l12 12M18 6L6 18', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7'
+    find: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3L20 20', season: 'M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9', more: 'M4.6 12h.8M11.6 12h.8M18.6 12h.8', close: 'M6 6l12 12M18 6L6 18', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7'
   };
   function icon(name) {
     const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
@@ -1016,8 +1016,12 @@
     const box = h('div', { className: 'box ' + cls, role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': head.querySelector('h3').textContent }, ...kids);
     modalMount.replaceChildren(h('div', { className: 'modal', onclick: e => { if (e.target === e.currentTarget) { closeModal(); render(); } } }, box));
     // On a computer you can type right away. On a phone that would pop up the keyboard.
-    (!phone() && matchMedia('(hover:hover)').matches && box.querySelector('input[type=search],input[type=number],input[type=password]') || box).focus({ preventScroll: true });
+    (!phone() && matchMedia('(hover:hover)').matches && box.querySelector('input[type=search]:not(.find),input[type=number],input[type=password]') || box).focus({ preventScroll: true });
   }
+  document.addEventListener('keydown', e => {
+    // Escape in the rating search clears it first
+    const f = e.key === 'Escape' && modalMount.querySelector('.find'); if (f && f.value) { e.stopImmediatePropagation(); e.preventDefault(); f.value = ''; f.dispatchEvent(new Event('input')); const b = f.closest('.filters'); b.classList.remove('finding'); f.blur(); }
+  }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && modalMount.firstChild) closeModal(); }, true);
 
   function pickModal(key) {
@@ -1066,10 +1070,10 @@
 
   function unusedModal() {
     const u = usage();
-    let how = 'rating', season = '';
+    let how = 'rating', season = '', text = '';
     const grid = h('div', { className: 'pick' }), info = h('p', {});
     function draw() {
-      const list = sortOutfits(ownedOf(['outfit']).filter(o => !u[o.i.toLowerCase()] && seasonMatch(o.i.toLowerCase(), season)), how);
+      const list = sortOutfits((text ? searchList(ownedOf(['outfit']), text) : ownedOf(['outfit'])).filter(o => !u[o.i.toLowerCase()] && seasonMatch(o.i.toLowerCase(), season)), how);
       info.textContent = list.length + ' owned outfits' + (season ? ' (' + (season === 'none' ? 'no season yet' : season) + ')' : '') + ' are not in any loadout. Pick one to put it in the next empty slot.';
       fillGrid(grid, list, o => skinTile(o, { onclick: () => {
         const i = nextEmpty(false);
@@ -1078,7 +1082,7 @@
       } }));
     }
     modal('', h('h3', {}, 'Unused outfits'),
-      h('div', { className: 'row2' }, h('select', { 'aria-label': 'Sort', onchange: e => { how = e.target.value; draw(); } },
+      h('div', { className: 'row2' }, h('input', { type: 'search', placeholder: 'Search by name, set or style', 'aria-label': 'Search unused outfits', className: 'grow', oninput: e => { text = e.target.value.trim(); draw(); } }), h('select', { 'aria-label': 'Sort', onchange: e => { how = e.target.value; draw(); } },
         [['rating', 'Highest rated first'], ['newest', 'Newest first'], ['oldest', 'Oldest first'], ['rarity', 'Rarity'], ['set', 'By set'], ['name', 'A to Z']].map(([v, t]) => h('option', { value: v }, t))),
         seasonSelect(season, v => { season = v; draw(); })), info, grid);
     draw();
@@ -1617,10 +1621,28 @@
   }
 
   const RATE_KINDS = [['outfit', 'Outfits'], ['backpack', 'Back blings'], ['pickaxe', 'Pickaxes'], ['glider', 'Gliders'], ['emote', 'Emotes'], ['wrap', 'Wraps'], ['body', 'Cars']];
-  function rateModal(kind) {
+  // What a search looks through: name, set, series and style names.
+  const findText = x => [x.n, x.s, x.sr, ...stylesOf(x.i.toLowerCase()).map(y => y.n)].join(' ').toLowerCase();
+  const shortTags = id => [...new Set([id, ...stylesOf(id).map(y => y.key)].flatMap(ownTags))].map(t => t.slice(0, 3)).join(' ');
+  function searchList(list, text) {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean), at = x => { const n = x.n.toLowerCase(); return n.startsWith(words[0]) ? 0 : n.includes(words[0]) ? 1 : 2; };
+    return list.filter(x => { const t = findText(x); return words.every(w => t.includes(w)); }).sort((a, b) => at(a) - at(b) || a.n.localeCompare(b.n));
+  }
+
+  function rateModal(kind, startFind) {
+    let finding = '', deck = null;   // finding: the search text. deck: where you were before searching
     let show = 'unrated', season = '', list = [], idx = 0, active = null, view = 'card', confirmReset = false, trail = [];   // active: a style key, or null for the default look
     const body = h('div', {}), prog = h('span', { className: 'nums' });
+    // Searching looks at everything of this kind, whatever the filters say. Clearing it puts the deck back as it was.
+    function search(text) {
+      const was = finding; finding = text.trim(); confirmReset = false; active = null;
+      if (!finding) { if (was) { if (deck) { ({ list, idx, trail, view } = deck); deck = null; if (show === 'unrated') list = list.filter((x, i) => i < idx || !rating(x.i.toLowerCase())); draw(); } else rebuild(); } return; }
+      if (!was) deck = { list, idx, trail, view };
+      list = searchList(ownedOf([kind]), finding); idx = 0; trail = []; view = list.length === 1 ? 'card' : 'grid'; draw();
+    }
+    function openFind(on) { bar.classList.toggle('finding', on); if (on) box.focus(); else { box.value = ''; search(''); } }
     function rebuild() {
+      if (finding) { finding = box.value = ''; deck = null; view = 'card'; bar.classList.remove('finding'); }
       list = sortOutfits(ownedOf([kind]), 'newest').filter(x => {
         const id = x.i.toLowerCase();
         if (!seasonMatch(id, season)) return false;
@@ -1635,6 +1657,7 @@
     }
     // Moving on from an unrated skin sends it to the back of the deck. Back undoes that, so a slip is easy to fix.
     function go(d) {
+      if (finding) return;
       const x = list[idx]; active = null;
       if (d > 0) {
         if (!x) return;
@@ -1653,7 +1676,7 @@
     function rate(n) {
       const x = list[idx]; if (!x) return;
       if (active) { data.ratings[active] = n; save(); draw(); return; }   // a style: stay on this skin
-      data.ratings[x.i.toLowerCase()] = n; delete data.skipped[x.i.toLowerCase()]; save(); go(1);
+      data.ratings[x.i.toLowerCase()] = n; delete data.skipped[x.i.toLowerCase()]; save(); if (finding) draw(); else go(1);
     }
     function noStyle() {
       if (!active) return;
@@ -1667,6 +1690,12 @@
       rebuild(); status('All ratings were reset. Season tags and hidden styles were kept.');
     }
     function drawGrid() {
+      if (finding) {
+        const grid = h('div', { className: 'pick' });
+        fill(body, h('p', { css: 'margin:0 0 9px' }, list.length ? list.length + ' found. Pick one to rate or tag it.' : 'Nothing you own matches \u201c' + finding + '\u201d.'), grid);
+        fillGrid(grid, list, x => skinTile(x, { small: shortTags(x.i.toLowerCase()), onclick: () => { view = 'card'; idx = list.indexOf(x); active = null; box.blur(); draw(); modalMount.querySelector('.box').scrollTop = 0; } }));
+        return;
+      }
       const pts = new Map(list.map(x => [x, Math.round(score(x.i.toLowerCase()))])), flatList = [];
       for (let n = 10; n >= 0; n--) { const g = list.filter(x => pts.get(x) === n); if (g.length) flatList.push({ head: (n ? '\u2605 ' + starText(n) : 'Not rated') + '  \u00b7  ' + g.length }, ...g); }
       const grid = h('div', { className: 'pick' });
@@ -1677,7 +1706,7 @@
       const all = ownedOf([kind]), done = all.filter(x => rating(x.i.toLowerCase())).length, total = Object.keys(data.ratings).length;
       prog.replaceChildren(h('b', {}, done + ' / ' + all.length), ' rated');
       viewBtn.textContent = view === 'grid' ? 'One at a time' : 'Grid view';
-      resetBtn.disabled = !total;
+      resetBtn.disabled = !total; viewBtn.style.display = finding ? 'none' : '';
       if (confirmReset) {
         body.replaceChildren(h('div', { className: 'note bad', css: 'margin:10px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap' },
           'Reset all ' + total + ' ratings? This clears every skin and style rating and your comparison answers. Your season tags, hidden styles and loadouts stay as they are.',
@@ -1704,20 +1733,22 @@
         h('button', { className: 'rimg', 'aria-label': 'See ' + x.n + ' larger', css: 'background:' + tint(x), onclick: () => viewer(pic.src, st ? x.n + ' (' + st.n + ')' : x.n) }, x.img ? pic : x.n),
         h('div', {},
           h('p', { className: 'rname' }, x.n),
-          h('p', { className: 'rsub' }, [x.r.charAt(0).toUpperCase() + x.r.slice(1), x.s ? x.s + ' set' : '', x.sr].filter(Boolean).join(' \u00b7 ') + ' \u00b7 ' + (show === 'unrated' ? list.slice(idx).filter(y => !rating(y.i.toLowerCase())).length + ' left' + (data.skipped[id] ? ' \u00b7 skipped before' : '') : (idx + 1) + ' of ' + list.length)),
+          h('p', { className: 'rsub' }, [x.r.charAt(0).toUpperCase() + x.r.slice(1), x.s ? x.s + ' set' : '', x.sr].filter(Boolean).join(' \u00b7 ') + (finding ? '' : ' \u00b7 ' + (show === 'unrated' ? list.slice(idx).filter(y => !rating(y.i.toLowerCase())).length + ' left' + (data.skipped[id] ? ' \u00b7 skipped before' : '') : (idx + 1) + ' of ' + list.length))),
           styles.length > 0 && h('p', { className: 'rsub' + (st ? ' hot' : '') }, st ? 'Rating the ' + st.n + ' style' : 'Rating the skin'),
-          starInput(cur, n => rate(n), h('button', { className: 'btn', onclick: () => quizModal([target], { back: () => rateModal(kind) }) }, 'Not sure? Compare it')),
-          styles.length > 0 && [h('h2', {}, 'Styles (optional)'),
-            h('div', { className: 'stiles' }, styleTile(null, 'Default', x.img), ...styles.map(y => styleTile(y.key, y.n, y.img)))],
+          starInput(cur, n => rate(n), h('button', { className: 'btn', onclick: () => quizModal([target], { back: () => rateModal(kind, finding) }) }, 'Not sure? Compare it')),
           h('h2', {}, st ? 'Seasons for the ' + st.n + ' style' : 'Seasons for this skin'),
           inherited.length > 0 && h('p', { css: 'margin:0 0 4px;color:#8a909c;font-size:12.5px' }, 'Untagged, so it counts as ' + inherited.join(', ') + ' like the skin. Tag it to give it its own seasons.'),
           h('div', { className: 'chips one' }, SEASONS.map(t => seasonChip(seasons, t, () => { save(); draw(); }))),
-          h('div', { className: 'row2 step' },
-            h('button', { className: 'btn', disabled: idx === 0 && !trail.length, onclick: () => go(-1) }, '\u2190 Back'),
-            h('button', { className: 'btn', onclick: () => go(1) }, active ? 'Next skin \u2192' : 'Skip \u2192'),
-            st && h('button', { className: 'btn', onclick: noStyle }, 'I don\'t have this style'),
+          styles.length > 0 && [h('h2', {}, 'Styles (optional)'),
+            h('div', { className: 'stiles' }, styleTile(null, 'Default', x.img), ...styles.map(y => styleTile(y.key, y.n, y.img)))],
+          (st || cur > 0) && h('div', { className: 'row2 extra' }, st && h('button', { className: 'btn', onclick: noStyle }, 'I don\'t have this style'),
             cur > 0 && h('button', { className: 'btn', onclick: () => { delete data.ratings[target]; save(); draw(); } }, 'Clear rating')),
-          h('p', { className: 'keys' }, 'Slide across the stars; each half star counts. Keys: 1 to 9 and 0 set half stars, left and right change skins, and W, C, P, S, F toggle seasons.'))));
+          h('div', { className: 'row2 step' },
+            !finding && [h('button', { className: 'btn', disabled: idx === 0 && !trail.length, onclick: () => go(-1) }, '\u2190 Back'),
+              h('button', { className: 'btn', onclick: () => go(1) }, active ? 'Next skin \u2192' : 'Skip \u2192')],
+            finding && list.length > 1 && h('button', { className: 'btn', onclick: () => { view = 'grid'; active = null; draw(); } }, '\u2190 All ' + list.length + ' results'),
+            finding && h('button', { className: 'btn', onclick: () => openFind(true) }, 'Search again')),
+          h('p', { className: 'keys' }, 'Slide across the stars; each half star counts. Keys: 1 to 9 and 0 set half stars, left and right change skins, W, C, P, S, F toggle seasons, and / searches.'))));
     }
     const onKey = ev => {
       if (!modalMount.contains(body)) { document.removeEventListener('keydown', onKey, true); return; }
@@ -1725,6 +1756,7 @@
       const tgt = ev.composedPath()[0] || ev.target;
       if (/^(SELECT|TEXTAREA)$/.test(tgt.tagName) || (tgt.tagName === 'INPUT' && !/^(checkbox|radio|button)$/.test(tgt.type))) return;
       const k = ev.key.toLowerCase(), x = list[idx];
+      if (k === '/') { openFind(true); ev.preventDefault(); return; }
       if (view === 'grid' || confirmReset) return;
       if (/^[0-9]$/.test(k)) rate(k === '0' ? 10 : +k);
       else if (k === 'arrowright') go(1);
@@ -1750,17 +1782,22 @@
       if (view === 'grid' && show === 'unrated') { show = 'rated'; const sl = modalMount.querySelector('select[aria-label=Show]'); if (sl) sl.value = 'rated'; rebuild(); }
       draw(); } }, 'Grid view');
     const resetBtn = h('button', { className: 'btn', onclick: () => { confirmReset = true; draw(); } }, 'Reset ratings');
-    modal('scroll ratebox', h('div', {}, h('h3', {}, 'Rate skins'), prog, viewBtn, h('button', { className: 'btn main', onclick: () => { closeModal(); render(); } }, 'Done')),
-      h('div', { className: 'filters' },
-        h('select', { 'aria-label': 'What to rate', onchange: ev => { kind = ev.target.value; rebuild(); } }, RATE_KINDS.map(([v, t]) => h('option', { value: v, selected: v === kind }, t))),
+    const box = h('input', { type: 'search', className: 'find', placeholder: 'Search by name, set or style', 'aria-label': 'Search to rate', enterKeyHint: 'search', onfocus: () => box.select(), oninput: () => search(box.value),
+      onkeydown: e => { if (e.key === 'Enter') box.blur(); } });
+    const bar = h('div', { className: 'filters' },
+        h('select', { 'aria-label': 'What to rate', onchange: ev => { kind = ev.target.value; const t = finding; rebuild(); if (t) { box.value = t; search(t); } } }, RATE_KINDS.map(([v, t]) => h('option', { value: v, selected: v === kind }, t))),
         h('select', { 'aria-label': 'Show', onchange: ev => { show = ev.target.value; rebuild(); } },
           [['unrated', 'Not rated yet'], ['rated', 'Rated'], ['all', 'All'], ['8', '4 stars and up'], ['5', '2.5 stars and up']].map(([v, t]) => h('option', { value: v }, t))),
-        seasonSelect(season, v => { season = v; rebuild(); })),
+        seasonSelect(season, v => { season = v; rebuild(); }),
+        box, h('button', { className: 'btn x findbtn', 'aria-label': 'Search', onclick: () => openFind(!bar.classList.contains('finding')) }, icon('find'), icon('close')));
+    modal('scroll ratebox', h('div', {}, h('h3', {}, 'Rate skins'), prog, viewBtn, h('button', { className: 'btn main', onclick: () => { closeModal(); render(); } }, 'Done')),
+      bar,
       body,
       h('div', { className: 'row2 foot' },
         h('label', { className: 'ck', title: 'Show a style row on skins that have styles, and pick styles in loadouts' }, h('input', { type: 'checkbox', checked: useStyles(), onchange: ev => { setUseStyles(ev.target.checked); active = null; draw(); } }), 'Styles'),
         resetBtn));
     rebuild();
+    if (startFind) { bar.classList.add('finding'); box.value = startFind; search(startFind); }
   }
 
   function reorderModal() {
