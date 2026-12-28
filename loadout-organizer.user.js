@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      3.3
+// @version      3.4
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -115,6 +115,7 @@
   // A loadout with no tags picks up the seasons you gave its outfit.
   data.noStyle = data.noStyle || {};      // style keys you said you don't have
   data.skipped = data.skipped || {};      // item id -> when you skipped it while rating
+  data.ranks = data.ranks || {};          // 'Fall all' -> { n, keys (best first), rest, at }: finished rankings
   data.duels = data.duels || {};          // 'a~b' -> which one you picked
   data.archive = data.archive || {};      // 'Winter 2027' -> { season, year, saved, loadouts }
   data.seasonal = data.seasonal || null;  // { season, year, skip }: what slots 1 to 15 hold now
@@ -167,6 +168,7 @@
     for (const k in data.seasons) if ((data.seasons[k] || []).length) f['s:' + k] = [...data.seasons[k]].sort().join(',');
     for (const k in data.noStyle) f['n:' + k] = '1';
     for (const k in data.duels) f['d:' + k] = data.duels[k];
+    for (const k in data.ranks) { const x = data.ranks[k]; f['o:' + k] = JSON.stringify([x.n, x.keys, x.rest, x.at]); }
     for (const k in data.skipped) f['k:' + k] = String(data.skipped[k]);
     if (data.seasonal) f['g:seasonal'] = JSON.stringify([data.seasonal.season, data.seasonal.year, data.seasonal.skip || '']);
     for (const k in data.archive) { const a = data.archive[k]; f['a:' + k] = JSON.stringify([a.season, a.year, a.saved, a.loadouts.map(l => ({ name: l.name || '', tags: l.tags || [], items: sortObj(l.items), styles: sortObj(l.styles) }))]); }
@@ -181,6 +183,7 @@
     if (t === 'r') { if (v == null) delete data.ratings[id]; else data.ratings[id] = Math.max(1, Math.min(10, Math.round(+v))); }
     else if (t === 's') { if (v == null) delete data.seasons[id]; else data.seasons[id] = v.split(',').filter(x => SEASONS.includes(x)); }
     else if (t === 'n') { if (v == null) delete data.noStyle[id]; else data.noStyle[id] = true; }
+    else if (t === 'o') { if (v == null) delete data.ranks[id]; else try { const [n, keys, rest, at] = JSON.parse(v); if (Array.isArray(keys) && Array.isArray(rest)) data.ranks[id] = { n, keys, rest, at }; } catch (e) { /* skip */ } }
     else if (t === 'k') { if (v == null) delete data.skipped[id]; else if (+v > 0) data.skipped[id] = +v; }
     else if (t === 'd') { if (v == null) delete data.duels[id]; else if (/^k?[012]$/.test(v)) data.duels[id] = v; }
     else if (t === 'g') { if (v == null) data.seasonal = null; else try { const [season, year, skip] = JSON.parse(v); if (SEASONS.includes(season)) data.seasonal = { season, year: +year, skip: String(skip || '') }; } catch (e) { /* skip */ } }
@@ -998,7 +1001,7 @@
 
   function sortOutfits(list, how) {
     const rank = { mythic: 6, legendary: 5, epic: 4, rare: 3, uncommon: 2, common: 1 };
-    if (how === 'rating') { const m = new Map(list.map(x => [x, score(x.i.toLowerCase())])); return list.sort((a, b) => m.get(b) - m.get(a) || (a.a < b.a ? 1 : a.a > b.a ? -1 : 0)); }
+    if (how === 'rating') { const rk = rankOrder(''), at = x => { const n = rk.get(x.i.toLowerCase()); return n === undefined ? 1e6 : n; }, m = new Map(list.map(x => [x, score(x.i.toLowerCase())])); return list.sort((a, b) => m.get(b) - m.get(a) || at(a) - at(b) || (a.a < b.a ? 1 : a.a > b.a ? -1 : 0)); }
     if (how === 'newest') return list.sort((a, b) => a.a < b.a ? 1 : a.a > b.a ? -1 : 0);
     if (how === 'oldest') return list.sort((a, b) => a.a.localeCompare(b.a));
     if (how === 'rarity') return list.sort((a, b) => (rank[b.r] || 0) - (rank[a.r] || 0) || a.n.localeCompare(b.n));
@@ -1252,9 +1255,9 @@
   }
   // Fills empty seasonal slots with the best rated skins tagged for the season.
   function fillSeason(skipUsed) {
-    const s = data.seasonal.season, u = usage(), fit = id => { const k = bestStyle(id, s); return tagsOf(id, k).includes(s) ? rating(k || id) : 0; };
+    const s = data.seasonal.season, u = usage(), rk = rankOrder(s), at = o => rk.has(o.i.toLowerCase()) ? rk.get(o.i.toLowerCase()) : 1e6, fit = id => { const k = bestStyle(id, s); return tagsOf(id, k).includes(s) ? rating(k || id) : 0; };
     const list = ownedOf(['outfit']).filter(o => { const id = o.i.toLowerCase(), at = u[id] || []; return seasonMatch(id, s) && !at.some(i => i < SEASONAL) && !(skipUsed && at.length); })
-      .sort((a, b) => fit(b.i.toLowerCase()) - fit(a.i.toLowerCase()) || b.a.localeCompare(a.a));
+      .sort((a, b) => at(a) - at(b) || fit(b.i.toLowerCase()) - fit(a.i.toLowerCase()) || b.a.localeCompare(a.a));
     let n = 0;
     for (let i = 0; i < SEASONAL && n < list.length; i++) {
       const l = data.loadouts[i]; if (l.items.outfit) continue;
@@ -1439,17 +1442,217 @@
       return skinTile(x, { isNew: fresh.has(id), onclick: () => quizModal([score(id) ? lookKey(id) : id], { place: true, back: compareModal }) }); });
     modal('scroll', h('h3', {}, 'Compare skins'),
       h('h2', {}, 'Check my ratings'),
-      h('p', {}, 'Pick the better of two skins, over and over. Your ratings stay hidden, and at the end you see which ones don\'t match your picks. Each season is checked on its own and kept out of the everyday check.'),
+      h('p', {}, 'Pick the better of two skins, over and over. Your ratings stay hidden, and at the end you see which ones don\'t match your picks. Each season is checked on its own and kept out of the everyday check. Full ranking goes further and puts a group in order.'),
       h('div', { className: 'pools' }, pools.map(([pool, st]) => h('div', { className: 'pool', 'data-pool': pool || 'Everyday' },
         h('span', { className: 'st' }, h('b', { css: pool ? 'color:' + SEASON_COLOR[pool] : '' }, poolName(pool, true) + ' skins'),
           h('small', {}, st.need ? 'Rate ' + st.need + ' more ' + poolName(pool) + (st.need === 1 ? ' skin' : ' skins') + ' to check these' : st.done + ' of ' + st.looks.length + ' rated skins compared')),
         h('button', { className: 'btn' + (pool ? '' : ' main'), disabled: st.need > 0 || !st.left, onclick: () => checkModal(50, pool) }, !st.left && !st.need ? 'All asked' : 'Start ' + (st.need ? 50 : Math.min(50, st.left)) + ' questions'),
         st.left > 100 && !st.need && st.looks.length > 60 && h('button', { className: 'btn', onclick: () => checkModal(150, pool) }, Math.min(150, st.left) + ' questions'),
+        st.looks.length > 2 && h('button', { className: 'btn', onclick: () => rankMenu(pool) }, 'Full ranking'),
         st.answers > 0 && h('button', { className: 'btn', onclick: () => resultsModal(pool) }, 'See results' + (st.sug.list.length ? ' (' + st.sug.list.length + ')' : ''))))),
       pools.length === 1 && h('p', {}, 'Seasons show up here once you tag skins for them in Rate skins.'),
       h('h2', {}, 'Rate one skin'),
       h('p', {}, 'Choose a skin. About 5 to 9 questions against skins from the same season (or everyday ones) work out its rating, then you can add it to your 200.'),
       h('input', { type: 'search', placeholder: 'Search skins', 'aria-label': 'Search skins', css: 'width:100%', oninput: e => { cq = e.target.value.toLowerCase(); draw(); } }), grid);
+    draw();
+  }
+
+  // ---------- Full ranking (the maths) ----------
+  // Works out the next question from scratch each time, using every answer so far. Nothing else has to be
+  // saved, so you can stop whenever you like, on any device, and answers from the other quizzes count too.
+  function beatsMap(duels) {
+    const m = new Map(), put = (w, l) => { let s = m.get(w); if (!s) m.set(w, s = new Set()); s.add(l); };
+    for (const d of duelList(duels)) if (!d.kept) { if (d.y === 1) put(d.a, d.b); else if (d.y === 0) put(d.b, d.a); }
+    return m;
+  }
+  // 1: a is better, -1: b is better, 0: about the same, null: not known yet.
+  // "a beat x, and x beat b" also counts, unless your answers say the opposite somewhere.
+  function verdict(duels, beats, a, b) {
+    const v = duels[pairKey(a, b)];
+    if (v !== undefined) { const r = v.replace('k', ''); return r === '0' ? 0 : (r === '1') === (a < b) ? 1 : -1; }
+    const via = (x, y) => { const s = beats.get(x); if (s) for (const z of s) { const t = beats.get(z); if (t && t.has(y)) return true; } return false; };
+    const ab = via(a, b), ba = via(b, a);
+    return ab === ba ? null : ab ? 1 : -1;
+  }
+  // goal: { type: 'all' }, { type: 'top', n } (the best n, in order) or { type: 'cut', n } (which n make it, in no exact order)
+  // judge(a, b) returns 1, 0, -1 or null. Returns { ask: [a, b] } or { done: [keys, best first] }.
+  function rankStep(keys, goal, rate, judge) {
+    const start = keys.slice().sort((a, b) => rate(b) - rate(a) || (a < b ? -1 : 1)), place = new Map(start.map((k, i) => [k, i]));
+    const ASK = {};
+    const better = (a, b) => { const v = judge(a, b); if (v === null) { ASK.pair = [a, b]; throw ASK; } return v === 0 ? place.get(a) < place.get(b) : v > 0; };
+    const near = n => { const r = rate(start[Math.min(n, start.length) - 1]); return k => rate(k) - r; };
+    try {
+      if (goal.type === 'cut' && goal.n < start.length) {
+        // Skins more than a star from the cut line are clearly in or out. The rest are split around the line until it's settled.
+        const d = near(goal.n), sure = start.filter(k => d(k) > 2); let pool = start.filter(k => Math.abs(d(k)) <= 2), need = goal.n - sure.length;
+        while (need > 0 && need < pool.length) {
+          // Split around a skin that is probably close to the line: the middle one of a few from about there.
+          const at = i => pool[Math.max(0, Math.min(pool.length - 1, i))], w = pool.length >> 5;
+          const few = pool.length > 24 ? [...new Set([-2, -1, 0, 1, 2].map(i => at(need - 1 + i * Math.max(1, w))))] : [pool[need - 1]], line = [];
+          for (const k of few) { let i = 0; while (i < line.length && !better(k, line[i])) i++; line.splice(i, 0, k); }
+          const p = line[line.length >> 1], up = [], down = [];
+          for (const k of pool) if (k !== p) (better(k, p) ? up : down).push(k);
+          if (up.length >= need) { pool = up; if (up.length === need) break; }
+          else { sure.push(...up, p); need -= up.length + 1; pool = down; }
+        }
+        if (need > 0) sure.push(...pool.slice(0, need));
+        return { done: sure.sort((a, b) => place.get(a) - place.get(b)) };
+      }
+      const max = goal.type === 'top' ? goal.n : Infinity, d = max < start.length ? near(max) : null, out = [], count = {};
+      for (const x of start) {
+        if (d && d(x) < -2) break;
+        if (out.length >= max && !better(x, out[out.length - 1])) continue;
+        // Its stars say where to start looking, then it's a halving search from there.
+        let lo = 0, hi = out.length >= max ? out.length - 1 : out.length, g = Math.max(1, (count[rate(x)] || 0) >> 1), pos = hi - g;
+        while (pos >= 0 && lo < hi) { if (better(x, out[pos])) { hi = pos; g *= 2; pos = hi - g; } else { lo = pos + 1; break; } }
+        while (lo < hi) { const m = (lo + hi) >> 1; if (better(x, out[m])) hi = m; else lo = m + 1; }
+        out.splice(lo, 0, x); count[rate(x)] = (count[rate(x)] || 0) + 1;
+        if (out.length > max) out.pop();
+      }
+      return { done: out };
+    } catch (e) { if (e !== ASK) throw e; return { ask: ASK.pair }; }
+  }
+  // About how many questions are left: plays the rest through with made-up answers based on your stars.
+  function rankLeft(keys, goal, rate, judge) {
+    let n = 0; const feel = new Map(), hash = k => { let x = 7; for (let i = 0; i < k.length; i++) x = (x * 31 + k.charCodeAt(i)) >>> 0; x ^= x >>> 13; x = Math.imul(x, 0x5bd1e995) >>> 0; return (x ^ x >>> 15) >>> 0; };
+    for (const k of keys) { const x = hash(k); feel.set(k, rate(k) + ((x & 1023) + (x >>> 10 & 1023) + (x >>> 20 & 1023) - 1535) / 1024 * 1.4 + k.length * 1e-7); }
+    const seen = new Set();
+    rankStep(keys, goal, rate, (a, b) => { const v = judge(a, b); if (v !== null) return v; const k = pairKey(a, b); if (!seen.has(k)) { seen.add(k); n++; } return feel.get(a) > feel.get(b) ? 1 : -1; });
+    return n;
+  }
+
+  // ---------- Full ranking (the screens) ----------
+  // A finished ranking is saved, so it survives rating changes and only new skins need questions later.
+  const rankId = (pool, goal) => (pool || 'Everyday') + ' ' + goal.type;
+  const regularSlots = () => SLOTS - (data.seasonal ? SEASONAL : 0);
+  function rankGoals(pool, n) {
+    const cut = regularSlots(), g = [];
+    if (!pool && n > cut) g.push({ type: 'cut', n: cut, t: 'Who makes my ' + cut + ' slots', d: 'Sorts out who is in and who is out. Skins that are clearly in or out are skipped.' });
+    const top = pool ? SEASONAL : 50;
+    if (n > top + 2) g.push({ type: 'top', n: top, t: 'My top ' + top + ', in order', d: pool ? 'Enough to fill slots 1 to 15 for ' + pool + '.' : 'Exact order at the top, nothing below it.' });
+    g.push({ type: 'all', t: 'Everything, in order', d: 'All ' + n + ' from best to worst.' });
+    return g;
+  }
+  function rankNow(pool, goal, keys, count) {
+    const have = data.ranks[rankId(pool, goal)], duels = poolDuels(pool), beats = beatsMap(duels), known = [];
+    if (have && have.n === (goal.n || 0)) { const all = new Set([...have.keys, ...have.rest]); if (keys.every(k => all.has(k))) { const now = new Set(keys); return { done: have.keys.filter(k => now.has(k)), at: have.at }; } }
+    for (const t of ['all', 'top']) { const r = data.ranks[rankId(pool, { type: t })]; if (r) known.push(new Map(r.keys.map((k, i) => [k, i]))); }
+    const judge = (a, b) => {
+      if (duels[pairKey(a, b)] === undefined) for (const m of known) if (m.has(a) && m.has(b)) return m.get(a) < m.get(b) ? 1 : -1;
+      return verdict(duels, beats, a, b);
+    };
+    return count ? rankLeft(keys, goal, rating, judge) : rankStep(keys, goal, rating, judge);
+  }
+  // The finished order for a pool, if there is one: used when filling slots.
+  function rankOrder(pool) {
+    for (const t of ['all', 'top']) { const r = data.ranks[rankId(pool, { type: t })]; if (r) return new Map(r.keys.map((k, i) => [k.split('|')[0], i])); }
+    return new Map();
+  }
+  const mins = n => n * 3 < 90 ? 'a minute' : n * 3 < 3300 ? Math.round(n * 3 / 60) + ' min' : (n * 3 / 3600).toFixed(1).replace('.0', '') + ' hr';
+
+  function rankMenu(pool) {
+    const keys = poolLooks('outfit', pool), name = poolName(pool), answers = Object.keys(poolDuels(pool)).length;
+    const left = ownedOf(['outfit']).filter(x => { const id = x.i.toLowerCase(); return [id, ...stylesOf(id).map(y => y.key)].some(k => inPool(k, pool)); }).length - keys.length;
+    let sure = false;
+    const again = h('button', { className: 'btn', onclick: () => {
+      if (!sure) { sure = true; again.textContent = 'Tap again to forget ' + many(answers, 'answer', 'answers'); return; }
+      for (const k in poolDuels(pool)) delete data.duels[k];
+      for (const k in data.ranks) if (k.startsWith((pool || 'Everyday') + ' ')) delete data.ranks[k];
+      save(); rankMenu(pool);
+    } }, 'Start over');
+    modal('scroll small', h('div', {}, h('h3', {}, 'Rank my ' + name + ' skins'), h('button', { className: 'btn', onclick: compareModal }, 'Back')),
+      h('p', {}, many(keys.length, 'rated skin', 'rated skins') + ' in this ranking.' + (left > 0 ? ' ' + many(left, 'unrated one is', 'unrated ones are') + ' left out.' : '') + ' Pick how far to go. Every answer is saved, so stop whenever you like, and answers count toward the other choices too.'),
+      h('div', {}, rankGoals(pool, keys.length).map(goal => {
+        const s = rankNow(pool, goal, keys), n = s.done ? 0 : Math.max(1, rankNow(pool, goal, keys, true));
+        return h('div', { className: 'pool', 'data-goal': goal.type }, h('span', { className: 'st' }, h('b', {}, goal.t), h('small', {}, goal.d), h('small', { css: 'color:var(--gold)' }, s.done ? 'Done' : 'About ' + n + (n === 1 ? ' question' : ' questions') + (answers ? ' left' : '') + ', ' + mins(n))),
+          h('button', { className: 'btn main', onclick: () => s.done ? rankResult(pool, goal) : rankRun(pool, goal) }, s.done ? 'See it' : answers ? 'Continue' : 'Start'));
+      })),
+      answers > 0 && h('div', { className: 'row2' }, again));
+  }
+
+  function rankRun(pool, goal) {
+    let keys = poolLooks('outfit', pool), pair = null, left = 0; const body = h('div', {}), hist = [];
+    const stop = () => { duelKeys = null; rankMenu(pool); };
+    const retag = pool ? null : () => { keys = poolLooks('outfit', pool); step(); };
+    const count = h('p', { css: 'text-align:center' }), bar = h('i', {});
+    modal('scroll', h('div', {}, h('h3', {}, (pool || 'Everyday') + ': ' + (goal.type === 'cut' ? 'who makes it' : goal.type === 'top' ? 'top ' + goal.n : 'full order')), h('button', { className: 'btn', onclick: stop }, 'Stop for now')), body);
+    function pick(y) { hist.push(pair); answer(pair[0], pair[1], y); save(); step(); }
+    function undo() { const p = hist.pop(); delete data.duels[pairKey(p[0], p[1])]; save(); pair = p; show(); }
+    function tell() { count.textContent = 'About ' + left + ' left, ' + mins(left) + '. Every answer is saved.'; bar.style.width = 100 * hist.length / (hist.length + left) + '%'; }
+    function show() {
+      duelKeys = pick; if (left > 1 && hist.length) left--; else left = Math.max(1, rankNow(pool, goal, keys, true));
+      tell(); fill(body, duel('Which do you like better?', pair[0], pair[1], pick, hist.length > 0 && undo, null, retag), h('div', { className: 'bar' }, bar), count);
+      const mine = pair;
+      setTimeout(() => {
+        if (pair !== mine || !body.isConnected) return;
+        if (hist.length % 5 === 0) { left = Math.max(1, rankNow(pool, goal, keys, true)); tell(); }
+        // Fetch the pictures for whichever question comes next, either way you answer.
+        for (const y of [1, 0]) { const k = pairKey(mine[0], mine[1]); answer(mine[0], mine[1], y); const s = rankNow(pool, goal, keys); delete data.duels[k]; if (s.ask) s.ask.forEach(preload); }
+      }, 60);
+    }
+    function step() {
+      const s = rankNow(pool, goal, keys);
+      if (s.ask) { const p = s.ask, last = pair; pair = last && (last[0] === p[1] || last[1] === p[0]) ? [p[1], p[0]] : p; show(); return; }   // a skin that stays keeps its side
+      duelKeys = null;
+      const inn = new Set(s.done); data.ranks[rankId(pool, goal)] = { n: goal.n || 0, keys: s.done, rest: keys.filter(k => !inn.has(k)), at: Date.now() };
+      save(); rankResult(pool, goal, true);
+    }
+    step();
+  }
+
+  function rankResult(pool, goal, fresh) {
+    const keys = poolLooks('outfit', pool), order = rankNow(pool, goal, keys).done; if (!order) { rankMenu(pool); return; }
+    const inn = new Set(order), rest = keys.filter(k => !inn.has(k)).sort((a, b) => rating(b) - rating(a)), acts = h('div', {}), grid = h('div', { className: 'pick' });
+    const title = goal.type === 'cut' ? 'Your ' + order.length + ' everyday skins' : (goal.type === 'top' ? 'Top ' + order.length : 'Full order') + ': ' + (pool || 'Everyday');
+    const tileFor = x => x.head ? h('div', { className: 'ghead' }, x.head) : skinTile(lookOf(x.k).x, { key: x.k, small: x.i ? '#' + x.i : '', onclick: () => { const L = lookOf(x.k); viewer(L.st && L.st.img ? L.st.img : L.x.img.replace(/\/smallicon\.png$/, '/featured.png'), L.name); } });
+    function undoable(text, before) {
+      fill(acts, h('div', { className: 'note', css: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, h('span', { css: 'flex:1 1 200px' }, text), h('button', { className: 'btn', onclick: () => { Object.assign(data, clone(before)); save(); render(); draw(); } }, 'Undo')));
+      save(); render(); drawGrid();
+    }
+    // Stars: the same number of each rating as before, handed out in the new order.
+    const stars = order.map(rating).sort((a, b) => b - a), moves = goal.type === 'all' ? order.filter((k, i) => rating(k) !== stars[i]).length : 0;
+    // Slots: which loadouts would change
+    const season = pool && data.seasonal && data.seasonal.season === pool, from = season ? 0 : data.seasonal ? SEASONAL : 0, to = season ? SEASONAL : SLOTS;
+    const wanted = (season || !pool) && goal.type !== 'top' || season ? order.slice(0, to - from) : [];
+    function slotPlan() {
+      const ids = new Set(wanted.map(k => k.split('|')[0])), there = new Set(), open = [];
+      for (let i = from; i < to; i++) { const id = data.loadouts[i].items.outfit; if (id && ids.has(id) && !there.has(id)) there.add(id); else open.push(i); }
+      open.sort((a, b) => !!data.loadouts[a].items.outfit - !!data.loadouts[b].items.outfit || a - b);
+      const add = wanted.filter(k => !there.has(k.split('|')[0])).slice(0, open.length), use = open.slice(0, add.length).sort((a, b) => a - b);
+      return { add, use, out: use.filter(i => data.loadouts[i].items.outfit).length };
+    }
+    function draw() {
+      const plan = wanted.length ? slotPlan() : { add: [] };
+      fill(acts,
+        fresh && h('p', { css: 'color:#c5f0d3;margin:0 0 10px' }, 'Done! This is saved, and only new skins will need questions from now on.'),
+        h('div', { className: 'row2' },
+          plan.add.length > 0 && h('button', { className: 'btn main', onclick: () => confirmSlots(plan) }, 'Put them in my slots'),
+          moves > 0 && h('button', { className: 'btn' + (plan.add.length ? '' : ' main'), onclick: () => confirmStars() }, 'Match my stars to this order')),
+        wanted.length > 0 && !plan.add.length && h('p', {}, 'These are already in slots ' + (from + 1) + ' to ' + to + '.'),
+        pool && !season && h('p', {}, 'This order is used the next time you fill slots 1 to 15 for ' + pool + '.'));
+      drawGrid();
+    }
+    function drawGrid() {
+      const list = [...(goal.type === 'cut' ? [{ head: 'In \u00b7 ' + order.length }] : []), ...order.map((k, i) => ({ k, i: goal.type === 'cut' ? 0 : i + 1 })), ...(rest.length ? [{ head: (goal.type === 'cut' ? 'Out' : 'Below the top ' + order.length) + ' \u00b7 ' + rest.length }, ...rest.map(k => ({ k }))] : [])];
+      fillGrid(grid, list, tileFor);
+    }
+    const ask = (text, yes, go) => fill(acts, h('div', { className: 'note newbar', css: 'margin:0' }, h('span', { css: 'flex:1 1 220px' }, text), h('button', { className: 'btn main', onclick: go }, yes), h('button', { className: 'btn', onclick: draw }, 'Cancel')));
+    function confirmSlots(plan) {
+      ask(many(plan.add.length, 'skin goes', 'skins go') + ' into slots ' + (from + 1) + ' to ' + to + (plan.out ? ', replacing ' + plan.out + (plan.out === 1 ? ' loadout that isn\'t' : ' loadouts that aren\'t') + ' on this list' : '') + '. New ones start with items from their own set.', 'Do it', () => {
+        const before = { loadouts: clone(data.loadouts) };
+        plan.add.forEach((k, j) => { const l = data.loadouts[plan.use[j]] = blank(), id = k.split('|')[0]; setOutfit(l, id, pool); l.tags = [...lookTags(k)]; if (k !== id) (l.styles || (l.styles = {})).outfit = k; else if (l.styles) delete l.styles.outfit; fillFromSet(l); });
+        undoable(many(plan.add.length, 'loadout', 'loadouts') + ' changed. Update the same slots in Fortnite to match.', before);
+      });
+    }
+    function confirmStars() {
+      ask(many(moves, 'rating changes', 'ratings change') + ' so a higher place never has fewer stars. You keep the same number of 5-star skins, 4.5-star skins and so on.', 'Change them', () => {
+        const before = { ratings: clone(data.ratings) };
+        order.forEach((k, i) => { data.ratings[k] = stars[i]; });
+        undoable(many(moves, 'rating', 'ratings') + ' changed to match your order.', before);
+      });
+    }
+    modal('scroll', h('div', {}, h('h3', {}, title), h('button', { className: 'btn', onclick: () => rankMenu(pool) }, 'Back'), h('button', { className: 'btn x', 'aria-label': 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))),
+      goal.type === 'cut' && h('p', {}, 'Who is in is settled. Inside each group they\'re only sorted by stars.'), acts, grid);
     draw();
   }
 
@@ -1685,7 +1888,7 @@
       active = null; save(); draw();
     }
     function resetAll() {
-      data.ratings = {}; data.duels = {}; data.skipped = {}; save(); confirmReset = false; view = 'card'; show = 'unrated';
+      data.ratings = {}; data.duels = {}; data.ranks = {}; data.skipped = {}; save(); confirmReset = false; view = 'card'; show = 'unrated';
       const sel2 = modalMount.querySelector('select[aria-label=Show]'); if (sel2) sel2.value = 'unrated';
       rebuild(); status('All ratings were reset. Season tags and hidden styles were kept.');
     }
@@ -1911,6 +2114,7 @@
         const flatKeys = (o, t) => { if (o && typeof o === 'object') for (const k in o) applyFlat(t + ':' + k, t === 'a' ? JSON.stringify([o[k].season, o[k].year, o[k].saved, o[k].loadouts]) : String(o[k])); };
         if (j.duels) data.duels = {}; flatKeys(j.duels, 'd');
         if (j.skipped) data.skipped = {}; flatKeys(j.skipped, 'k');
+        if (j.ranks) { data.ranks = {}; for (const k in j.ranks) applyFlat('o:' + k, JSON.stringify([j.ranks[k].n, j.ranks[k].keys, j.ranks[k].rest, j.ranks[k].at])); }
         if (j.archive) data.archive = {}; flatKeys(j.archive, 'a');
         if (j.version >= 3) applyFlat('g:seasonal', j.seasonal ? JSON.stringify([j.seasonal.season, j.seasonal.year, j.seasonal.skip || '']) : null);
         save(); closeModal(); status('Backup restored.'); render();
@@ -1921,7 +2125,7 @@
       h('textarea', { readOnly: true, value: text || 'No loadouts set up yet.', 'aria-label': 'Loadout list' }),
       h('div', { className: 'row2' },
         h('button', { className: 'btn main', onclick: () => {
-          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ version: 3, exported: new Date().toISOString(), loadouts: data.loadouts, ratings: data.ratings, seasons: data.seasons, noStyle: data.noStyle, duels: data.duels, skipped: data.skipped, archive: data.archive, seasonal: data.seasonal }, null, 1)], { type: 'application/json' })), download: 'fortnite-loadouts.json' });
+          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ version: 3, exported: new Date().toISOString(), loadouts: data.loadouts, ratings: data.ratings, seasons: data.seasons, noStyle: data.noStyle, duels: data.duels, skipped: data.skipped, ranks: data.ranks, archive: data.archive, seasonal: data.seasonal }, null, 1)], { type: 'application/json' })), download: 'fortnite-loadouts.json' });
           root.append(a); a.click(); a.remove();
         } }, 'Download backup'),
         h('button', { className: 'btn', onclick: () => file.click() }, 'Restore from file'), file,
