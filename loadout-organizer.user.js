@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      4.3
+// @version      4.4
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -1608,7 +1608,7 @@
   function swapsOn(look) {
     const m = cache(); if (!m.byId) { m.byId = new Map(); for (const v of versionList()) { if (!m.byId.has(v.regular.id)) m.byId.set(v.regular.id, []); m.byId.get(v.regular.id).push(v); } }
     const id = look.split('|')[0], list = m.byId.get(id), out = new Map(); if (!list) return [];
-    for (const t of SEASONS) { const k = swapFor(id, look, list.filter(v => lookTags(v.key).includes(t))); if (k && k !== look) out.set(k, [...(out.get(k) || []), t]); }
+    for (const t of SEASONS) { const k = swapIn(id, look, t, list); if (k && k !== look) out.set(k, [...(out.get(k) || []), t]); }
     return [...out].map(([key, seasons]) => ({ key, seasons }));
   }
   // Every look you marked as a swap: [{ key, regular }]. Some may still need a season before they swap in.
@@ -1626,13 +1626,20 @@
     const worth = v => (v.regular.look ? 1000 : 0) + (v.regular.set ? 100 : 0) + rating(v.key);
     return list.filter(v => v.regular.id === id && (v.regular.look ? v.regular.look === look : !isOwn(look))).sort((a, b) => worth(b) - worth(a)).map(v => v.key)[0];
   }
+  // What swaps in for a regular look in a season. At Christmas, a look without a Christmas swap gets its Winter one.
+  const BACKUP = { Christmas: 'Winter' };
+  function swapIn(id, look, season, list) {
+    const of = t => swapFor(id, look, list.filter(v => lookTags(v.key).includes(t)));
+    return of(season) || (BACKUP[season] && of(BACKUP[season])) || undefined;
+  }
   // The slots that don't match the season yet: [{ i, from, to, back }]
   // Only for regular looks that made your 184: the others' seasonal looks compete for slots 1 to 15 instead.
   function versionPlan() {
-    const season = seasonOn(), list = versionList().filter(v => lookTags(v.key).includes(season)), out = [];
+    const season = seasonOn(), list = versionList(), byId = new Map(), out = [];
+    for (const v of list) { if (!byId.has(v.regular.id)) byId.set(v.regular.id, []); byId.get(v.regular.id).push(v); }
     for (let i = slotFrom(); i < SLOTS; i++) {
       const l = data.loadouts[i]; if (!l.items.outfit) continue;
-      const w = wasOf(l), to = madeIt(homeLook(l)) ? swapFor(homeId(l), homeLook(l), list) : undefined, now = wears(l);
+      const w = wasOf(l), mine = byId.get(homeId(l)), to = mine && madeIt(homeLook(l)) ? swapIn(homeId(l), homeLook(l), season, mine) : undefined, now = wears(l);
       if (to && to !== now) out.push({ i, from: now, to, look: w ? w.look : now }); else if (!to && w) out.push({ i, from: now, to: w.look, back: true });
     }
     return out;
@@ -1673,7 +1680,7 @@
     const where = v => { const r = v.regular, i = slotOf(r), n = regName(r), other = r.look ? slotOf({ id: r.id }) : -1, dupe = data.seasonal ? data.loadouts.findIndex((l, j) => j < SEASONAL && wears(l) === v.key) : -1;
       return 'Replaces ' + n + (!hasHome(r) && (i >= 0 || other < 0) ? (i >= 0 || data.ranks[CUT] ? ', which didn\'t make your ' + regularSlots() + '. So this competes for slots 1 to 15' : ', which has no slot. So this competes for slots 1 to 15') : i >= 0 ? ' in slot #' + (i + 1) : other >= 0 ? ', but slot #' + (other + 1) + ' has ' + shortName(homeLook(data.loadouts[other])) + (homeLook(data.loadouts[other]) === r.id ? ' in its default style' : '') : ', which made your list but isn\'t in a slot yet') + (i >= 0 && dupe >= 0 ? '. Also in slot #' + (dupe + 1) + ', which you can free up' : ''); };
     modal('scroll', h('div', {}, h('h3', {}, 'Swaps'), h('button', { className: 'btn', onclick: pickVersion }, 'Add a swap'), h('button', { className: 'btn x', 'aria-label': 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))),
-      h('p', {}, 'A swap takes over a regular skin\'s slot while its season is on, then changes back. If that regular skin didn\'t make your ' + regularSlots() + ', the swap competes for slots 1 to 15 instead.'),
+      h('p', {}, 'A swap takes over a regular skin\'s slot while its season is on, then changes back. If that regular skin didn\'t make your ' + regularSlots() + ', the swap competes for slots 1 to 15 instead. Without a Christmas swap, a skin gets its Winter one at Christmas.'),
       note, plan.length > 0 && h('div', { className: 'note', css: 'margin:0 0 12px' }, h('b', {}, many(plan.length, 'slot', 'slots') + ' to change for ' + season),
         h('ul', { className: 'vlist' }, plan.map(planLine)), h('button', { className: 'btn main', onclick: () => { const lines = plan.map(planLine), before = clone(data.loadouts); applyVersions(plan); save(); render();
           versionsModal(h('div', { className: 'note', css: 'margin:0 0 12px' }, h('b', {}, 'Done. Make the same changes in Fortnite:'), h('ul', { className: 'vlist' }, lines), h('button', { className: 'btn', onclick: () => { data.loadouts = before; save(); render(); versionsModal(); } }, 'Undo'))); } }, 'Change ' + (plan.length === 1 ? 'it' : 'them'))),
@@ -1697,7 +1704,7 @@
       reg ? row(reg.look || reg.id, regName(reg), slot >= 0 ? 'In slot #' + (slot + 1) + (hasHome(reg) ? '' : ', but it didn\'t make your ' + regularSlots()) : hasHome(reg) ? 'Made your list, but not in a slot yet' : 'Not in your slots right now', false, h('button', { className: 'btn', onclick: choose }, 'Change'), h('button', { className: 'btn', onclick: () => drop(key) }, 'Remove'))
         : h('div', { className: 'row2' }, h('button', { className: 'btn main', onclick: choose }, 'Choose what it replaces')),
       h('h2', {}, 'When'), h('div', { className: 'chips one' }, SEASONS.map(t => seasonChip(() => data.seasons[key] || (data.seasons[key] = []), t, () => { save(); again(); }))),
-      reg && h('p', {}, tags.length ? 'Swaps in for ' + seasons(tags) + '.' : list.length ? 'All five seasons counts as everyday, so it never swaps in. Turn at least one off.' : 'Pick at least one season to turn this on.'),
+      reg && h('p', {}, tags.length ? 'Swaps in for ' + seasons(tags) + '.' + (tags.includes('Winter') && !tags.includes('Christmas') ? ' Also at Christmas, if ' + regName(reg) + ' has no Christmas swap.' : '') : list.length ? 'All five seasons counts as everyday, so it never swaps in. Turn at least one off.' : 'Pick at least one season to turn this on.'),
       h('h2', { css: 'margin-top:20px' }, 'What replaces ' + name),
       mine.length ? mine.map(v => row(v.key, shortName(v.key), 'Replaces ' + regName(v.regular), true, h('button', { className: 'btn', onclick: () => swapModal(v.key, again) }, 'Edit'))) : h('p', {}, 'Nothing yet.'),
       h('div', { className: 'row2' }, h('button', { className: 'btn', onclick: () => pickLook('What replaces it?', 'Pick what takes over from ' + name + ' during a season.', key, false, k => { data.swaps[k] = key; save(); if (lookTags(k).length) again(); else swapModal(k, again); }, again) }, 'Add a swap')));
