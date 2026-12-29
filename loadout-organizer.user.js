@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      4.7
+// @version      4.8
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -80,7 +80,7 @@
   const SECTIONS = [
     ['Character', [['outfit', 'Outfit', ['outfit']], ['backpack', 'Back Bling', ['backpack']], ['pickaxe', 'Pickaxe', ['pickaxe']],
       ['glider', 'Glider', ['glider']], ['kicks', 'Kicks', ['shoe']], ['contrail', 'Contrail', ['contrail']], ['aura', 'Aura', ['aura']]]],
-    ['Emotes', [1, 2, 3, 4, 5, 6].map(n => ['emote' + n, 'Emote ' + n, ['emote', 'emoji', 'spray', 'toy']])],
+    ['Emotes', [1, 2, 3, 4, 5, 6, 7, 8].map(n => ['emote' + n, 'Emote ' + n, ['emote', 'emoji', 'spray', 'toy']])],
     ['Sidekick', [['sidekick', 'Sidekick', ['sidekick']]]],
     ['Wraps', [1, 2, 3, 4, 5, 6, 7].map(n => ['wrap' + n, 'Wrap ' + n, ['wrap']])],
     ['Lobby', [['music', 'Music', ['music']], ['loading', 'Loading Screen', ['loadingscreen']], ['banner', 'Banner Icon', ['banner']]]],
