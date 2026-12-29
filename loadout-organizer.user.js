@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      4.6
+// @version      4.7
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -1162,7 +1162,7 @@
   // ---------- Cars ----------
   // Fortnite doesn't publish which bodies are SUVs or which decals fit, so this goes by names.
   // A body you've put in an SUV / Truck slot anywhere counts as one from then on.
-  const SUV_NAME = /behemoth|cybertruck|\burus\b|cayenne|macan|\bjeep\b|wrangler|gladiator|cherokee|\bram\b|f-?[12]50|bronco|sierra|silverado|hummer|turtle van|mystery machine|battle bus|\bsuv\b|\btruck\b|defender|\bg-?class\b|escalade|tahoe|land cruiser|4runner|tacoma|tundra|hilux|range rover|rivian|warthog/i;
+  const SUV_NAME = /behemoth|cybertruck|\burus\b|cayenne|macan|\bjeep\b|wrangler|gladiator|cherokee|\bram\b|f-?[12]50|bronco|sierra|silverado|hummer|turtle van|mystery machine|battle bus|\bsuv\b|\btruck\b|defender|\bg[- ]?(class|wag[oe]n)\b|\bg ?63\b|escalade|tahoe|land cruiser|4runner|tacoma|tundra|hilux|range rover|rivian|warthog/i;
   function inSuv(id) {
     if (data.loadouts.some(l => l.items.suvbody === id)) return true;
     const x = item(id); return !!x && (SUV_NAME.test(x.n) || /suv/i.test(x.i));
