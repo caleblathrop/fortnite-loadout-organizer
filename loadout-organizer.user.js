@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      4.9
+// @version      5.0
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -1215,16 +1215,18 @@
     const x = item(id); return !!x && (SUV_NAME.test(x.n) || /suv/i.test(x.i));
   }
   const bodyFits = (id, key) => key === 'suvbody' ? inSuv(id) : !inSuv(id) || data.loadouts.some(l => l.items.body === id);
-  const plain = t => ' ' + String(t).toLowerCase().replace(/[^a-z0-9\u00c0-\uffff]+/g, ' ').trim() + ' ';
+  const plain = t => ' ' + String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9\u00c0-\uffff]+/g, ' ').trim() + ' ';
+  const carStem = x => x.i.replace(/^(id_)?(car)?(body|skin)_?/i, '');   // CarBody_Endo, ID_Body_Sourdough, CarSkin_SourdoughAW, ID_Skin_Sourdough_Livery
   let carIndex = null;
   // The bodies a decal is for, as a list of ids. Empty when neither its internal name nor its description gives it away.
   function carsOf(id) {
-    if (!carIndex || carIndex.of !== catalog) carIndex = { of: catalog, got: new Map(), cars: Object.entries(catalog).filter(([, x]) => x.k === 'body').map(([k, x]) => ({ id: k, stem: k.replace(/^(car)?body_?/, ''), name: plain(x.n) })) };
+    if (!carIndex || carIndex.of !== catalog) carIndex = { of: catalog, got: new Map(), cars: Object.entries(catalog).filter(([, x]) => x.k === 'body').map(([k, x]) => ({ id: k, stem: carStem(x).toLowerCase(), name: plain(x.n) })) };
     let r = carIndex.got.get(id); if (r) return r;
-    const x = item(id), stem = id.replace(/^(car)?skin_?/, ''), f = x && x.f ? plain(x.f) : '', longest = (list, by) => { const n = Math.max(0, ...list.map(by)); return list.filter(c => by(c) === n); };
-    const a = longest(carIndex.cars.filter(c => c.stem.length > 1 && stem.startsWith(c.stem)), c => c.stem.length), b = f ? longest(carIndex.cars.filter(c => c.name.length > 3 && f.includes(c.name)), c => c.name.length) : [];
+    const x = item(id), raw = x ? carStem(x) : '', stem = raw.toLowerCase(), f = x && x.f ? plain(x.f) : '', longest = (list, by) => { const n = Math.max(0, ...list.map(by)); return list.filter(c => by(c) === n); };
+    const a = longest(carIndex.cars.filter(c => c.stem.length > 1 && stem.startsWith(c.stem) && !/^[a-z]/.test(raw.slice(c.stem.length))), c => c.stem.length), b = f ? longest(carIndex.cars.filter(c => c.name.length > 3 && f.includes(c.name)), c => c.name.length) : [];
     r = new Set([...a, ...b].map(c => c.id));
     const said = f.replace(/ custom (decal|style) $| decal $/, ' ');
+    if (!r.size) longest(carIndex.cars.filter(c => c.stem.length > 3 && stem.startsWith(c.stem)), c => c.stem.length).forEach(c => r.add(c.id));
     if (!r.size && said.length > 5) carIndex.cars.filter(c => c.name.includes(said)).forEach(c => r.add(c.id));
     carIndex.got.set(id, r = [...r]); return r;
   }
