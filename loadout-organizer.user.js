@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      5.2
+// @version      5.3
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -64,7 +64,7 @@
   else (async () => {
     try {
       if (typeof GM === 'undefined' || !GM.getValue) throw new Error('this script manager has neither GM_getValue nor GM.getValue');
-      const keys = GM.listValues ? await GM.listValues() : ['lo.data', 'lo.rev', 'lo.syncWait', 'lo.colors', 'lo.matchParts', 'lo.beforeMatch', 'lo.owned', 'lo.catalog', 'lo.sync', 'lo.syncLast', 'lo.new', 'lo.autoAdd', 'lo.autoCheck', 'lo.useStyles', 'lo.myLockerId', 'lo.want', 'lo.quiet'];
+      const keys = GM.listValues ? await GM.listValues() : ['lo.data', 'lo.rev', 'lo.syncWait', 'lo.colors', 'lo.matchParts', 'lo.beforeMatch', 'lo.ggStyles', 'lo.owned', 'lo.catalog', 'lo.sync', 'lo.syncLast', 'lo.new', 'lo.autoAdd', 'lo.autoCheck', 'lo.useStyles', 'lo.myLockerId', 'lo.want', 'lo.quiet'];
       for (const k of keys) { const v = await GM.getValue(k); if (v != null) CACHE[k] = v; }
     } catch (e) { showStartError(e); return; }
     start();
@@ -141,7 +141,7 @@
     if (!stylesOn) return NONE;
     const it = item(id); if (!it || !it.v) return NONE;
     let all = styleCache.get(it);
-    if (!all) styleCache.set(it, all = it.v.flatMap(ch => ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.c), n: nice(o.n), img: o.im ? (/^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im) : '' }))));
+    if (!all) styleCache.set(it, all = it.v.flatMap(ch => ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.c), n: nice(o.n), img: o.sw || !o.im ? '' : /^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im, sw: o.sw ? o.im : '' }))));
     return all.some(x => data.noStyle[x.key]) ? all.filter(x => !data.noStyle[x.key]) : all;
   }
   // Gear (anything but outfits) can have several choices at once, like Style and Reactivity. A slot keeps them together: 'id|material:mat2&&id|parts:stage2'.
@@ -149,8 +149,67 @@
   function groupsOf(id) {
     const it = item(id); if (!it || !it.v) return NONE;
     let all = groupCache.get(it);
-    if (!all) groupCache.set(it, all = it.v.map(ch => ({ name: nice(ch.l || ch.c).replace(/^./, m => m.toUpperCase()), first: ch.d ? nice(ch.d) : 'Default', list: ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.l || ch.c), n: nice(o.n), img: o.im ? (/^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im) : '' })) })));
+    if (!all) groupCache.set(it, all = it.v.map(ch => ({ name: nice(ch.l || ch.c).replace(/^./, m => m.toUpperCase()), first: ch.d ? nice(ch.d) : 'Default', list: ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.l || ch.c), n: nice(o.n), img: o.sw || !o.im ? '' : /^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im, sw: o.sw ? o.im : '' })) })));
     return all;
+  }
+  // ---------- Styles of instruments and cars ----------
+  // The cosmetics catalog has no styles for these, but fortnite.gg's own item pages do: a row of numbered pictures, with the
+  // name of the one on show. This reads the pages of the ones you own, once, and keeps the result on this device.
+  // Up to number GG_SEEN, only these are listed there as having styles. Anything newer gets looked at too.
+  const GG_KINDS = new Set(['guitar', 'bass', 'drum', 'mic', 'keytar', 'body']), GG_SEEN = 25906;
+  const GG_STYLED = new Set('25325 24305 23898 23897 23899 23680 23681 23807 23808 23324 23266 22698 22700 22699 22594 22518 21922 21924 21923 21702 21703 21495 21562 21497 21040 21039 20340 20015 19599 19596 19601 19192 19193 18734 18731 18730 18728 17644 17643 17648 17645 17451 16250 16249 16262 15116 14646 12660 12659 12658 12076 11948 11507 11785 11784 11680 11496 11252 11250 11139 11147 11136 11129 11126 11133 11145 11141 23376 21199 15695 14856 12667'.split(' ').map(Number));
+  let ggStyles = get('lo.ggStyles', null) || {}, ggBusy = null, ggAsk = null, ggNums = null, ggFail = 0, ggCat = null;   // id -> { n, at, v } with v null for none
+  function ggApply() { for (const id in ggStyles) { const it = catalog && catalog[id], s = ggStyles[id]; if (it && s && s.v && !it.v) it.v = s.v; } }
+  const ggWaiting = id => { const it = item(id), s = ggStyles[id]; return !!it && GG_KINDS.has(it.k) && !it.v && !(s && (s.v || s.n <= GG_SEEN || Date.now() - s.at < 14 * 864e5)); };
+  // What one page says: how many styles, their pictures, and the name of number n.
+  function ggRead(html, num, n) {
+    const doc = new DOMParser().parseFromString(html, 'text/html'), pics = {}; let first = null;
+    for (const im of doc.querySelectorAll('img')) { const m = String(im.getAttribute('src') || im.getAttribute('data-src') || '').match(new RegExp('/img/items/' + num + '/style-(\\d+)\\.')); if (m) { pics[+m[1]] = new URL(im.getAttribute('src') || im.getAttribute('data-src'), 'https://fortnite.gg/').href; first = first || im; } }
+    let label = '', name = '', e = first;
+    for (let i = 0; i < 5 && e && !label; i++, e = e.parentElement) {
+      const p = e.previousElementSibling; if (!p || p.querySelector('img') || !p.textContent.trim() || p.tagName === 'IMG') continue;
+      const kid = [...p.children].filter(x => x.textContent.trim()).pop(), all = p.textContent.replace(/\s+/g, ' ').trim(), own = kid && all !== kid.textContent.replace(/\s+/g, ' ').trim() ? kid.textContent : '';
+      const m = all.match(/^(.*?)\s*\((.*)\)$/);
+      if (m) { label = m[1]; name = m[2]; } else if (own) { name = own; label = all.slice(0, all.lastIndexOf(own.replace(/\s+/g, ' ').trim())); } else { label = 'Style'; name = all; }
+    }
+    const tidy = t => t.replace(/\s+/g, ' ').trim().replace(/^\(|\)$/g, '').trim();
+    return { pics, label: /\btier$/i.test(tidy(label)) ? 'Tier' : tidy(label) || 'Style', name: tidy(name) || (n === 1 ? '' : 'Style ' + n) };
+  }
+  async function ggPage(num, n) {
+    const r = await fetch('/cosmetics?id=' + num + (n > 1 ? '-' + n : ''), { credentials: 'include' }); if (!r.ok) throw new Error('HTTP ' + r.status);
+    const t = await r.text(); if (!/style-1\.|ID:|<h1/i.test(t)) throw new Error('not an item page'); return ggRead(t, num, n);
+  }
+  // A plain color, not a picture of the item. Those are only good as a swatch.
+  const ggFlat = url => new Promise(done => {
+    const im = new Image(), stop = setTimeout(() => done(false), 8000);
+    im.onload = () => { clearTimeout(stop); try { const c = document.createElement('canvas'); c.width = c.height = 10; const g = c.getContext('2d'); g.drawImage(im, 0, 0, 10, 10); const d = g.getImageData(1, 1, 8, 8).data; let far = 0; for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) far = Math.max(far, Math.abs(d[i + j] - d[j])); done(far < 28); } catch (e) { done(false); } };
+    im.onerror = () => { clearTimeout(stop); done(false); }; im.src = url;
+  });
+  async function ggLookUp(id) {
+    const num = ggNums[id]; if (!num) { ggStyles[id] = { n: 1e9, at: Date.now(), v: null }; return; }
+    if (num <= GG_SEEN && !GG_STYLED.has(num)) { ggStyles[id] = { n: num, at: Date.now(), v: null }; return; }
+    const one = await ggPage(num, 1), ks = Object.keys(one.pics).map(Number).filter(k => k > 1).sort((a, b) => a - b), o = [];
+    for (const k of ks) o.push(Object.assign({ t: 'gg' + k, n: (await ggPage(num, k)).name, im: one.pics[k] }, await ggFlat(one.pics[k]) && { sw: 1 }));
+    ggStyles[id] = { n: num, at: Date.now(), v: o.length ? [{ c: 'Style', l: one.label, d: one.name || 'Default', o }] : null };
+  }
+  // Goes through what's still missing, a couple at a time. Runs while the organizer is open; whatever is left goes next time.
+  // ask: { id, then } for one that's needed right now.
+  function ggWork(ask) {
+    if (ask) ggAsk = ask;
+    if (catalog && catalog !== ggCat) { ggCat = catalog; ggApply(); }
+    if (ggBusy) return ggBusy;
+    if (!catalog || !ownedSet.size || ggFail > 2) return null;
+    const left = [...ownedSet].filter(ggWaiting); if (!left.length) return null;
+    return ggBusy = (async () => {
+      try {
+        if (!ggNums) { const r = await fetch('/api/items.json', { credentials: 'include' }), j = r.ok ? await r.json() : {}; ggNums = {}; for (const k in j) ggNums[k.toLowerCase()] = +j[k]; }
+        let found = 0; const run = async () => { while (left.length && ggFail < 3) { const at = ggAsk ? left.indexOf(ggAsk.id) : -1, id = left.splice(at > 0 ? at : 0, 1)[0];
+          try { await ggLookUp(id); if (ggStyles[id] && ggStyles[id].v) { found++; ggApply(); if (found % 5 === 0) keep(); } } catch (e) { ggFail++; } if (ggAsk && ggAsk.id === id) { const f = ggAsk.then; ggAsk = null; f(); } } };
+        const keep = () => { try { put('lo.ggStyles', ggStyles); } catch (e) { /* no room, look again next time */ } };
+        await Promise.all([run(), run()]); keep(); ggApply(); if (found && open) { if (shell) shell.sig.ed = ''; render(); }
+      } catch (e) { ggFail++; }
+      ggBusy = null;
+    })();
   }
   function styleById(id, key) {
     if (!isGear(id)) return stylesOf(id).find(x => x.key === key) || null;
@@ -957,6 +1016,7 @@
   mq.addEventListener('change', () => { if (open) { menuOpen = false; render(); } });
 
   function render() {
+    if (open) ggWork();
     // The page behind shouldn't scroll while the organizer covers it.
     const de = document.documentElement;
     if (open && pageOverflow === null) { pageOverflow = de.style.overflow; de.style.overflow = 'hidden'; }
@@ -1473,7 +1533,7 @@
       const mine = () => { const w = String(cur() || '').split(JOIN); return g.list.find(x => w.includes(x.key)) || null; };
       const pick = x => { const keep = gear ? groups.filter(o => o !== g).flatMap(o => o.list.filter(y => String(cur() || '').split(JOIN).includes(y.key))) : []; on(groups.flatMap(o => o.list).filter(y => y === x || keep.includes(y)).map(y => y.key).join(JOIN)); draw(); };
       const make = (x, n, pic) => { const k = x ? x.key : id, b = h('button', { className: 'stile', title: n, onclick: () => pick(x) }, h('span', { className: 'sp' }, pic ? h('img', { src: pic, alt: '', loading: 'lazy' }) : ''), h('span', { className: 'sn' }, n), h('span', { className: 'sr' }, rating(k) && (x || !gear) ? '\u2605' + starText(rating(k)) : x ? '\u00a0' : 'Default')); b.x = x; return b; };
-      const list = [make(null, g.first === 'Default' || !gear ? it.n : g.first, it.img), ...g.list.map(x => make(x, x.n, x.img))];
+      const list = [make(null, g.first === 'Default' || !gear ? it.n : g.first, it.img), ...g.list.map(x => make(x, x.n, x.sw || x.img))];
       box.append(h('div', { className: 'sgroup' }, groups.length > 1 && h('h2', {}, g.name), h('div', { className: 'stiles' + (strip ? ' strip' : ''), role: 'group', 'aria-label': g.name }, list)));
       return () => { const m = mine(); for (const b of list) b.setAttribute('aria-pressed', String(b.x === m)); };
     });
@@ -1623,7 +1683,7 @@
         const id = x.i.toLowerCase(), used = (u[id] || []).filter(i => i !== sel);
         return skinTile(x, { cls: setOf && x.s === setOf && key !== 'outfit' ? 'match' : '', isNew: fresh.has(id), badge: used.length > 0 && 'in ' + used.length, sub: key === 'outfit' ? !used.length && id !== homeId(here()) && savedGear(id, here()) ? 'Has saved items' : '' : [fits && fits.get(x).why, gearText(id)].filter(Boolean).join(' \u00b7 '),
           title: x.n + (x.s ? ' (' + x.s + ' set)' : '') + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => { const ks = keys(), old = key === 'outfit' && clone(here()); for (const z of ks) assignItem(here(), z, id, season); if (old && (homeId(old) !== id || wasOf(old))) wearSaved(here(), at, old); const off = dropDecal(here(), key); if (off) status('The ' + off + ' decal is for another car, so it was taken off.'); if (key === 'outfit') { setOut(id, false); const more = !season && used.length && Object.keys(data.extra).find(k => k.split('|')[0] === id && isOwn(k) && !slotsWith(k).length); if (more) setLook(here(), more); }   // already used, but a variant still wants its own slot
-          save(); closeModal(); render(); if (isGear(id) && groupsOf(id).length) styleStep(id, at, ks, () => pickModal(key, all7)); } });
+          save(); closeModal(); render(); const ask = () => { if (here().items[key] === id && !(modalMount && modalMount.childNodes.length)) styleStep(id, at, ks, () => pickModal(key, all7)); }; if (isGear(id) && groupsOf(id).length) styleStep(id, at, ks, () => pickModal(key, all7)); else if (ggWaiting(id)) ggWork({ id, then: () => { if (groupsOf(id).length) { render(); ask(); } } }); } });
       });
     }
     const now = l.items[key], strip = now && styleRows(now, () => (here().styles || {})[key], k => { const c = here(); for (const z of keys()) if (c.items[z] === now) setStyle(c, z, k); save(); render(); }, true);
