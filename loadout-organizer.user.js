@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      5.4
+// @version      5.5
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -124,6 +124,7 @@
   data.favs = data.favs || {};            // outfit id -> 1: ticked off as a favorite in Fortnite
   data.extra = data.extra || {};          // look -> 1: a variant you like enough to compete for a slot of its own
   data.out = data.out || {};              // outfit id -> 1: you don't want it in a slot
+  data.pal = data.pal || {};              // car item -> its palette, for the ones you corrected (see carPalette)
   data.gear = data.gear || {};            // look -> { at, name, items, styles }: what a skin had when it last left your loadouts
   data.duels = data.duels || {};          // 'a~b' -> which one you picked
   data.archive = data.archive || {};      // 'Winter 2027' -> { season, year, saved, loadouts }
@@ -213,29 +214,75 @@
     })();
   }
   // ---------- Car colors ----------
-  // The catalog doesn't list these. Bodies and many decals take a color from one grid, wheels, trails, boosts and sports car
-  // bodies come in the named paints. Shades are the ones on the Fortnite wiki. The grid's colors have no names in the game.
+  // The catalog doesn't list these, so which item gets which palette is set here, from its page on the Fortnite wiki (fortnite.weirdgloop.org, December 2026).
+  // Update 44.10 gave some bodies and decals a bigger grid. The rest kept the older one. The grid's colors have no names in the game.
+  const carKey = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, ''), names = s => new Set(s.split('|').map(carKey));
+  const bodyKey = s => carKey(s).replace(/(.)rle$/, '$1');   // an RLE has the same colors as the car it's based on
   const PAINT = 'Black 2b2b2b 0a0a0a,Burnt Sienna 6b3a22 2b190f,Cobalt 0150d3 013b9f,Crimson cc0202 990000,Forest Green 018404 016201,Grey 909090 5f5f5f,Lime c3ea03 91af01,Orange d58202 9f6303,Pink f765e1 b94ca9,Purple 8f00da 6b01a3,Saffron e8cf01 b09d01,Sky Blue 00a9d4 007f9f,Titanium White fbfbfb bbbbbb,Gold f0c75e 9a7420'
     .split(',').map(s => { const [, n, a, b] = s.match(/^(.*) (\w{6}) (\w{6})$/); return { t: n.replace(/ /g, ''), n, css: 'linear-gradient(160deg,#' + a + ',#' + b + ')' }; });
-  const GRID = [['Light', 'eaeaea White,97ff59 Lime,59ff59 Green,59ff9b Mint,59e4ff Cyan,5997ff Azure,5965ff Blue,9759ff Violet'], ['', 'd9d9d9 Pale Grey,85ff00 Lime,00ff00 Green,00ff66 Mint,00e1ff Cyan,0060ff Azure,0000ff Blue,6000ff Violet'],
-    ['Dark', 'c2c2c2 Light Grey,307600 Lime,007600 Green,007637 Mint,006176 Cyan,002d76 Azure,000076 Blue,2d0076 Violet'], ['Light', 'a8a8a8 Silver,dc59ff Purple,ff59c4 Pink,ff5989 Rose,ff5959 Red,ff8559 Orange,ffc059 Amber,ecff59 Yellow'],
-    ['', '868686 Grey,cc00ff Purple,ff00a3 Pink,ff0051 Rose,ff2100 Red,ff4900 Orange,ffa000 Amber,dfff00 Yellow'], ['Dark', '505050 Dark Grey,56006c Purple,6c0045 Pink,6c001d Rose,6c0000 Red,6c1900 Orange,6c4400 Amber,596600 Yellow'], ['', 'ffe700 Bright Yellow']]
-    .flatMap(([w, l]) => l.split(',').map((s, i) => { const t = s.slice(0, 6), n = s.slice(7); return { t, n: i && w ? w + ' ' + n : n, css: '#' + t }; }));
-  const colorCache = new WeakMap(), PAINTED = new Set(['wheel', 'trail', 'boost']);
-  function colorsFor(id) {
-    const it = item(id); if (!it || !(it.k === 'body' || it.k === 'decal' || PAINTED.has(it.k))) return NONE;
-    const suv = it.k === 'body' && inSuv(id), was = colorCache.get(it); if (was && was.suv === suv) return was.list;
-    const group = (name, c, first, list) => ({ name, first, col: c === 'Color' ? 'grid' : 'paint', list: list.map(x => ({ key: styleKey(id, c, x.t), c: name, n: x.n, img: '', css: x.css })) });
-    const list = [];
-    if (it.k === 'body' ? !/mystery machine/i.test(it.n) : it.k === 'decal') list.push(group(it.k === 'body' ? 'Body color' : 'Decal color', 'Color', 'Default', it.k === 'decal' ? GRID.slice(0, -1) : /battle bus/i.test(it.n) ? GRID.filter(x => !/Orange|Amber|Yellow/.test(x.n)) : GRID));
-    if (PAINTED.has(it.k) || it.k === 'body' && (!suv || /patty wagon|battle bus/i.test(it.n))) list.push(group('Painted style', 'Paint', 'None', /battle bus/i.test(it.n) ? PAINT.filter(x => x.t === 'TitaniumWhite') : PAINT));
-    colorCache.set(it, { suv, list }); return list;
+  const swatches = s => s.split(',').map(x => ({ t: x.slice(0, 6), n: x.slice(7), css: '#' + x.slice(0, 6) }));
+  // The big grid, in the game's order: 4 grays, then 8 shades of each of 14 hues, 7 to a row.
+  const SHADES = ['Pale ', 'Bright ', 'Deep ', 'Darker ', 'Light ', '', 'Dark ', 'Near-black '];
+  const BIG = swatches('e5e5e5 White,bfbfbf Light Grey,999999 Grey,3f3f3f Black,' +
+    ['Red ff7f7f ff3232 b20000 500303 ff5959 ff0000 660000 330000', 'Orange ff9f7f ff6532 b22c00 481100 ff8259 ff3f00 661900 330c00', 'Amber ffcf7f ffb232 b26f00 452a01 ffc059 ff9f00 663f00 331f00', 'Yellow efff7f e5ff32 9cb200 3a4301 eaff59 dfff00 596600 2c3300',
+      'Lime afff7f 7fff32 42b200 183f01 97ff59 5fff00 266600 133300', 'Green 7fff7f 32ff32 00b200 014101 59ff59 00ff00 006600 003300', 'Mint 7fffb2 32ff84 00b247 02421b 59ff9b 00ff66 006628 003314', 'Cyan 7fe9ff 32dcff 0094b2 003843 4fd2f8 00d4ff 005466 002a33',
+      'Azure 7fb0ff 3281ff 0044b2 00173d 5998ff 0061ff 002766 001333', 'Blue 7f88ff 3240ff 000bb2 020641 5964ff 0011ff 000666 000333', 'Violet ae7fff 7d32ff 4100b2 1a0148 9659ff 5d00ff 250066 120033', 'Purple e57fff d632ff 8e00b2 340142 dd59ff cc00ff 510066 280033',
+      'Pink ff7fd0 ff32b4 b20071 400128 ff59c2 ff00a1 660040 330020', 'Rose ff7f94 ff3255 b1001d 43010b ff5974 ff002a 660011 330008'].flatMap(l => { const [n, ...c] = l.split(' '); return c.map((t, i) => t + ' ' + SHADES[i] + n); }).join());
+  const SMALL = swatches('eaeaea White,97ff59 Light Lime,59ff59 Light Green,59ff9b Light Mint,59e4ff Light Cyan,5997ff Light Azure,5965ff Light Blue,9759ff Light Violet,d9d9d9 Pale Grey,85ff00 Lime,00ff00 Green,00ff66 Mint,00e1ff Cyan,0060ff Azure,0000ff Blue,6000ff Violet,c2c2c2 Light Grey,307600 Dark Lime,007600 Dark Green,007637 Dark Mint,006176 Dark Cyan,002d76 Dark Azure,000076 Dark Blue,2d0076 Dark Violet,a8a8a8 Silver,dc59ff Light Purple,ff59c4 Light Pink,ff5989 Light Rose,ff5959 Light Red,ff8559 Light Orange,ffc059 Light Amber,ecff59 Light Yellow,868686 Grey,cc00ff Purple,ff00a3 Pink,ff0051 Rose,ff2100 Red,ff4900 Orange,ffa000 Amber,dfff00 Yellow,505050 Dark Grey,56006c Dark Purple,6c0045 Dark Pink,6c001d Dark Rose,6c0000 Dark Red,6c1900 Dark Orange,6c4400 Dark Amber,ffe700 Bright Yellow,596600 Dark Yellow');
+  // A few bodies have colors of their own after the grid, and the Battle Bus has its own version of both.
+  const EXTRA = new Map([['rivianr1s', swatches('00658d Catalina Cove,07060a Midnight,f6f6f6 Glacier White,452653 Borealis')], ['chevroletcorvettezr1', swatches('ffd83c Competition Yellow')], ['nissanskylinegtrr32', swatches('212644 Navy')]].map(([k, x]) => [k, { b: [...BIG, ...x], s: [...SMALL, ...x] }]));
+  EXTRA.set('battlebus', { b: [...swatches('e5e5e5 White,999999 Grey,3f3f3f Charcoal,0f0f0f Near-black,bfbfbf Light Grey,666666 Dark Grey,262626 Darker Grey,050505 Black'), ...BIG.slice(4).filter(x => !/Yellow/.test(x.n))], s: SMALL.filter(x => x.t === '6c1900' || !/Orange|Amber|Yellow/.test(x.n)) });
+  const BIG_BODY = names('Masamune|McLaren Senna|Ripper|Zippy|Aston Martin Valhalla|Patty Wagon|Gummi Ship|Audi R8|Cadillac Escalade-V|Battle Bus|Rivian R1S|Chevrolet Corvette ZR1|Nissan Skyline GT-R (R32)|2027 Nissan Skyline|Colt VT|Fennec');
+  const BIG_DECAL = names('Masamune|McLaren Senna|Ripper|Zippy|Battle Bus|Gummi Ship|2027 Nissan Skyline|Colt VT|Ford Focus RS');   // cars whose decals have it
+  const NO_GRID = names('The Mystery Machine|Beskar|The Incredibile|Homer\'s Car|Team Lightning McQueen|LawnAero');
+  const PAINT_BODY = names('Octane|Jäger 619|Cyclone|Pontiac Firebird|Nissan Fairlady Z|Porsche 911 Turbo|Chevrolet Astro|BMW 1 Series|Fuse|Mamba|Battle Bus|Patty Wagon|Mako|Admiral|Shokunin|Shokunin GXT|Dodge Charger Daytona Scat Pack|Komodo|Nimbus|Diestro|Tygris|Centio|Imperator DT5|Peregrine TT|Werewolf|Dominus GT|Samurai|Endo|Masamune|Octane ZSR|Diesel|Nissan Silvia|Takumi RX-T|Volkswagen Golf II GTI|Breakout X|Redline|Twinzer|Magnifique|Magnifique GXT|Corlay|Azura|2027 Nissan Skyline|Insidio|Jackal|Ripper|Dominus GT 76|Xentari|Zefira|BMW M2 Racing|Colt VT|Takumi|Vulcan|Dingo|Pareto 5S|Volkswagen Golf GTI Edition 50|Maven|Ryza Trophy|Ryza T60|Fennec|Scarab');
+  const NO_BLACK = names('Porsche 911 Turbo|Komodo|Nimbus|Tygris|Peregrine TT|Samurai|Octane ZSR|Nissan Silvia|Takumi RX-T|Volkswagen Golf II GTI|Redline|2027 Nissan Skyline|Ripper|Colt VT|Takumi|Vulcan|Scarab|King Fang');
+  const HAS_GOLD = names('Octane|Komodo|Diestro|2027 Nissan Skyline|Colt VT|Takumi|Fennec|Chakram|Mercedes-AMG G 63 \'G-Wagon\'|Drift Smoke|Discotheque|Stella|Bugatti Centodieci|Luminous|Torque TX: Inverted');
+  // Decals you can color. All others have fixed colors.
+  const COLOR_DECAL = names('Flames|Stripes|Wings|Lightning|L-ITA 99|Bat Boy|Silver|Whiteout|Storm Warning|Euphoria|Puppetmaster|Circuit Pro|The Summit|Kraken|Tech|Stars|Skulls|Buzz-Cut|King Fang|Kelper|A.W.|The Shrieker|Reaper|Longclaw|Whitecap|Chromagic|Tribalistic|LightLane|Tenured|Auto Aura|ZR1 Stripes|Wonderbot|Ombre|Huntress|Porsche 75th Anniversary|Llama-Matic|Stuntman|Chitchat|Sooo Fly|Lozano|Old Flame|Wildfire|Mean Streak|Interceptor|Peace|Namesake|Gobo|Reel Life|Reel Life (Custom)|Clean Cut|The Clutch|Twilight Skyline|2Bold|Home Stretch|2Cool|2Tuff|Protractor|Sunburst|Techno|MiNT|Tribal|Echo-Pulse|Flagman|Star Swash|Pegasus|Midnight D|Thunderspeck|Dyno|Cupcake|Cyrus|Formline|Anticlipse|Arcadia|Big Scratches|Shapeshifter|Pro|Geofade|Tigerclaw|Techy|Hellcat|Alameda Twin|Sinclair|Wheelman|Lamborghini Huracán STO v2|Classic Custom Turtle Van|GT Go|GT Solar|GT Prototype|Assetto Fiorano (Custom)|AMG|Porsche 918 Spyder|Color Trim|Cosmo Chrome|BMW Motorsport|Back to the Future Time Machine|Chairman|Slightly Stock|Ford Racing|Sporty Spots|Neon Stream|High Line|Medic|Armada|Cryo-Flames|Combat|ARC|Hyperspace|Figurator Huntress|Dots|Crispi|Fornax|Austromancer|Draft Racer|Windstripe|Skyrider|NBP|Righteous Sun|80s Grad|Skullcap|Overhaul|Midline|Aston Martin DB5|Limitless|Super RX-T|Chusho|Skullface|Rockat|Inked|Party-Chan|Blackwork|Arrowhead|Snakeskin|Tumbling Blocks|Fractal Point|Zhangtek|Fractured|Drop Zone|Okapi|Platformer|Mister Rad|Full Speed|Supercool|Metro|Chequered Past|GT3 RS Signature|R=CE|AWD|Slimed|Radium|Motor Monster|Unit.01|CDXL|Rally|Crazy Sandwich|Rakugaki|Road Rage|DJ Sushi|Otaku|Bomber|Stibium|Spikes|Shot Fox|Ockie|Hearts|Caboodle|Leopard|Callous|Tiger|Gummi Ship (Custom)|Chaser|Copycat|Whizzle|Crazy-8|Gaki|Reiko|Combo');
+  const PAINT_DECAL = names('Chairman|Super RX-T|Chusho|King Fang|The Shrieker|Arrowhead|Tumbling Blocks');
+  // Wheels, trails and boosts that come one way only.
+  const ONE_WAY = {
+    wheel: names('Shimada Spinners|Heartless|Hololive|AC Milan (PUMA x Off-White)|Chevrolet Corvette ZR1|Gummi Ship|Lucky Emblem|Phantom Thieves of Hearts (P5R)|Diamond Hearted|Darkerside|SD Whitewall|Chasing Light|007\'s Aston Martin DB5 (Obsidian Gold)|Lamborghini Urus SE|Quadra Turbo-R|Godzilla|Nissan Skyline GT-R (R32)|Nissan Z Performance|Beskar (Din Djarin)|Beskar (Bo-Katan Kryze)|Beskar (Boba Fett)|Beskar (The Armorer)|Beskar (Sabine Wren)|Jeep Wrangler Rubicon|Pandora\'s Armor Doom|Iron Man|Cyber|Lamborghini Huracán STO v2|Ram 1500 RHO|Scorpion Kombat|Sub-Zero Kombat|Ferrari F40|Hogwarts Crest|Maserati GT2 Stradale|Cadillac CT5-V Blackwing|Next Gen Goodyear Racing|Doctor Doom|Batmobile (1989)|S-Tire|Batmobile (2022)|Jurassic Jeep Wrangler|Jurassic Jeep Wrangler - Staff|Jurassic Jeep Wrangler - Tour|Straw Hats\' Jolly Roger|Faz-Token|Angler|CleanCog|Pixel Melon|ABXY|Walkzz|The Empire|Ratatouille|Monarch Tech|Cruise Caliber|Jeep Wrangler Rubicon (Off-Road)|Incrediwheel|Fast & Furious Nissan Skyline (Black)|Fast & Furious Nissan Skyline (White)|War Machine|McLaren Senna|Lamborghini Huracán STO v1|Lightning Ride|Behemoth Blackout|Porsche 911 GT3 RS (Pyro Red)|Void BUFFY|Void Gold|ROY G BUFFY|Lamborghini Countach LPI 800-4|Lamborghini Countach 70\'s|Turtle Van Stock|Ford Mustang Shelby GT500|Title Treads|Homer\'s Wheels|Mystery Machine Treads|Stampede|McLaren 570S (Silver)|McLaren 570S|Deadmau5 Rave|Deadmau5 Loop|Ford Bronco Raptor|BMW M3 (E30)|Power Rangers|Cyborg|Punch|Ford Mustang GTD|Ford Mustang GTD (2-Tone)|Ferrari 296 GTB|Battle Bus|Mercedes-AMG GT 63 S|Porsche 918 Spyder|Agora|Wheel of Thorns|Spin Dash|Aston Martin Valhalla|BMW M4 GT3 EVO|Steel Belted Pickles|Hakka no Togame|Fully-Hollowfied|Dark \'85|Back to \'55|Daft Punk Eternal|Daft Punk Vinyl|Chevrolet Corvette Stingray|Silver Assassin|Defender D7X-R|Pizza Planet Truck Wheels|McLaren P1|Rivian R1S|007\'s Aston Martin DBS|007\'s Aston Martin DB5|Dodge Viper GTS-R|Mercedes-Benz 190 E Evo II FN|Mercedes-Benz 190 E Evo II FN Redux|Porsche 911|Mona Car|Jeep Wrangler JK|Nissan GT-R Nismo|Nissan GT-R Nismo - Gold|Volkswagen Golf II GTI|Porsche Cayenne Turbo Electric|Volkswagen Golf II GTI RLE|Nissan Silvia RLE|Spider-Man|Spider-Man Symbiote|Ball-R|Mergepoint|FIFA Club World Cup Ball|Pontiac Firebird|Chevrolet Astro|Glitch P+M|Speedster|Land Smasher|Sonic Looper|Deadmau5 World|Shredders|Manhole Cover|Puma Hex|Rolled Leek|Scat Pack|R/T|Stonecutter White Walls|Waste Wheels|Axion|BMW M2 Racing|Dey KC O+B|Havoc|Hyundai Ioniq 6|Game Time|Sakura|Darth Maul|BMW 1 Series|Nissan Fairlady Z|BMW M240i|Porsche 911 GT3 RS|Miku Dark|Miku Pink|Miku\'s Beam|Hearse|K.I.T.T. (White)|K.I.T.T. (Black)|Champ Trophy|Arsenal F.C.|Manchester United|Fennec ZR-F|Real Madrid CF|Juventus|Track Attack|Infinite Overdrive|Off-Road Tactical|Ice Charger|Lamborghini Temerario GT3|Nissan 350Z|Air Jordan|GMC Sierra 2500 AT4X (Off-Road)|GMC Sierra 2500 AT4X|007\'s Aston Martin Valhalla|Nissan Silvia|Jeep Wrangler Off-Road|Fast & Furious Pontiac Fiero (Black)|Fast & Furious Pontiac Fiero (White)|Fast & Furious Pontiac Fiero|Chrysler Pacifica|Tread Runner|Turbind|S23 - Bronze|S23 - Silver|S23 - Gold|S23 - Platinum|S23 - Diamond|S23 - Supersonic Legend|S23 - Champion|S23 - Grand Champion|Volkswagen Golf GTI Edition 50|Tread Cast|Primetime|Furnacer|Gold Band|Pentarota|Win Column|Ultrastar|BMW 1 Series RLE|Playock (Frosted)|Decennium (Frosted)|Adidas - Defender|Candid|11-Senz|Hi-Hat|Punked|Adidas - Striker|No-Nonsense|Norse|EZ|Steerer|Brutalist|Securitor|Rocket Rivalry|Pinball|Superstar|Decadia|Tru Tri|Neon Octane|This is RL|Mad Rad|RLCS Raleigh Major 2025|10th Birthday|X-Tatic|Razera Ember|Razera Futura|High Range|LegoJinn|Étoile|Deity: Radiant|Heart Attack|Cathedral|Rollback|Deity|S18 - Silver|Pointbreak|S18 - Bronze|S18 - Platinum|S18 - Diamond|S18 - Gold|S18 - Champ|S18 - GC|S18 - Supersonic Legend|RLCS Birmingham Major 2025|Soar-Bae|UG-66|Stuffed|Fulltime|Origata|Futura Diodes|Off-Ramp|NeonFlux|Cybertread|Frosty Brew|Heat Lightning|Vorteka|Jordan Joga Sinistro|Neo Sketch: Radiant|Neo Sketch|Candy Box|Sinew|Jet Engine|Classic|Kick|Temple|Slotted|2027 Nissan Skyline|Alpha Structure|Death Star|Anti-Magic|Ford Focus RS|Platinum Daisy|Steel Daisy|The Trickstar (P5R)|Debutante (T+O)|Triplex PK|Pixelated Pizza|Landing Gear|Hex Lattice|Fast & Furious Dodge Charger SRT Hellcat|Lightyear Racing|Lightyear Dinoco|Lightyear Whitewall|Ferrari FXX-K EVO|Audi R8|Extra Yard'),
+    trail: names('AC Milan (PUMA x Off-White)|Energy Binders|Frozone\'s Slipstream|Remy\'s Taste|Star Trails|Treble Trouble|Crossfade|Batmobile (2022)|Candy Cane|Miku Miku|Donut Drift|Mystery Groove|Tornado Marks|Flower Cloud Waves|Soul Reaper Drift|Time Flames|Anti-Magic|Going Merry Sea Trail|Morgana\'s Token|Scribbler|Goth|Champ Helix|Bad Bass|TCRI Ooze|Chalkboard Lines|Crime Scene|Oil Slick|Puma Run|Force Lightning|Mystic Streamer|Glister|Demigodly (Red)|Starlane|Plasma|Infrared|Light Speed|Symbiote|Web-Head|Vaporstream|Snowball|Wonder Stream|Rocketmancer'),
+    boost: names('Polygonal Boost|Batmobile (2022)|AC Milan (PUMA x Off-White)|Beast Mode|Front Row|Unstable Red Lightsaber|Remy\'s Taste|Star Trails|Heat Ray|Scary Pumpkin|Frozone\'s Super Blast|Mobile Tire Fire|Mystery Groove|Soundrave|Tornado Boost|Sonic Invincibility|Jelly Parade|OutaTime|Soul Reaper Rush|Crossfade|Union Beams|Anti-Magic|Straw Hat Crew|Morgana\'s Token|Chemergency|Puma Shoebox|Glitch P+M|TCRI Ooze|Ravenclaw Scarf|S20 Grand Champion|S20 Supersonic Legend|Batmobile (1989)|Scooby Snacks|Force Lightning|Ribwich Fever|Slytherin Scarf|Hufflepuff Scarf|Gryffindor Scarf|Blazed Matrix|Tsuzure|Red Lightsaber|Leek Beam|Champ Helix|Light Speed|Lava Lamp|Dev Boost|Blue Chip|Pumpkin Bomb|Web-Head|Floeburner|Avatar Elemental|Color Rush|In-Finite|RLCS Raleigh Major 2025|Synth-Sonic|Gold Crush|S20 Champion|Champion\'s Gold|Sear Cell|S20 Bronze|S20 Platinum|S20 Silver|S20 Gold|S20 Diamond|Heartline|S16 - Champion|S16 - Gold|S16 - Bronze|S16 - Silver|S16 - Diamond|S16 - Platinum|S16 - Grand Champion|S16 - Supersonic Legend|Boba Tea|YouVee|Successory|Jordan Joga Sinistro|Jet Streamers|Toon Rainbow|Bitcrush|Throwback|FIFA 2026|Infrared|Booster Berry|Booster Irid|Booster Fusion|Booster Fusiondark|Booster Needler|Booster Interface|Booster MStar|Booster RM|Oogie\'s Worms|Torrent PK|Neo-Thermal (T+O)|Tsunami Beam G+G|Xenosplash: O+B|Slaymaker') };
+  const hasColors = it => !!it && (it.k === 'body' || it.k === 'decal' || !!ONE_WAY[it.k]);
+  const palCache = new WeakMap();
+  // Which palette an item gets: 'b' big grid, 's' small grid, 'n' no grid, then 'p' if it also comes in painted styles. data.pal has the ones you set yourself.
+  function carPalette(id, own) {
+    if (own !== false && data.pal[id]) return data.pal[id];
+    const it = item(id); let p = palCache.get(it); if (!p) palCache.set(it, p = listedPalette(id, it)); return p;
   }
-  // Special decals usually have fixed colors. For those the grid is there when you open the slot, but doesn't come up by itself.
-  const asksStyle = id => isGear(id) && (listedGroups(id).length > 0 || colorsFor(id).length > 0 && !(item(id).k === 'decal' && item(id).r !== 'common'));
+  function listedPalette(id, it) {
+    const k = it.k === 'body' ? bodyKey(it.n) : carKey(it.n);
+    if (it.k === 'body') return (NO_GRID.has(k) ? 'n' : BIG_BODY.has(k) ? 'b' : 's') + (PAINT_BODY.has(k) ? 'p' : '');
+    if (it.k === 'decal') return (!COLOR_DECAL.has(k) ? 'n' : carsOf(id).some(c => BIG_DECAL.has(bodyKey(item(c).n))) ? 'b' : 's') + (PAINT_DECAL.has(k) ? 'p' : '');
+    return 'n' + (ONE_WAY[it.k].has(k) ? '' : 'p');
+  }
+  const gridFor = (it, g) => ((it.k === 'body' && EXTRA.get(bodyKey(it.n))) || { b: BIG, s: SMALL })[g] || NONE;
+  // A color that isn't in the item's grid, like one picked before the game changed its palette, becomes the closest one that is.
+  const nearest = new Map(), rgb = t => [0, 2, 4].map(i => parseInt(t.slice(i, i + 2), 16));
+  const styleKeys = key => String(key || '').split(JOIN).map(k => {
+    const m = k.match(/^(.*)\|color:([0-9a-f]{6})$/), it = m && item(m[1]); if (!it || !hasColors(it)) return k;
+    const list = gridFor(it, carPalette(m[1])[0]); if (!list.length || list.some(x => x.t === m[2])) return k;
+    let near = nearest.get(list); if (!near) nearest.set(list, near = {});
+    if (!near[m[2]]) { const c = rgb(m[2]), far = x => rgb(x.t).reduce((n, v, i) => n + (v - c[i]) ** 2, 0); near[m[2]] = list.reduce((best, x) => far(x) < far(best) ? x : best).t; }
+    return m[1] + '|color:' + near[m[2]];
+  });
+  const colorCache = new WeakMap();
+  function colorsFor(id) {
+    const it = item(id); if (!hasColors(it)) return NONE;
+    const pal = carPalette(id), was = colorCache.get(it); if (was && was.pal === pal) return was.list;
+    const group = (name, c, first, list) => ({ name, first, col: c === 'Color' ? 'grid' : 'paint', list: list.map(x => ({ key: styleKey(id, c, x.t), c: name, n: x.n, img: '', css: x.css })) });
+    const k = it.k === 'body' ? bodyKey(it.n) : carKey(it.n), grid = gridFor(it, pal[0]), own = !!data.pal[id], list = [];
+    if (pal[1] === 'p') list.push(group('Painted style', 'Paint', 'None', k === 'battlebus' && !own ? PAINT.filter(x => x.t === 'TitaniumWhite') : PAINT.filter(x => own || (x.t !== 'Gold' || HAS_GOLD.has(k)) && (x.t !== 'Black' || it.k === 'wheel' || !NO_BLACK.has(k)))));
+    if (grid.length) list.push(group(it.k === 'body' ? 'Body color' : 'Decal color', 'Color', 'Default', grid));
+    colorCache.set(it, { pal, list }); return list;
+  }
+  const asksStyle = id => isGear(id) && groupsOf(id).length > 0;
   function styleById(id, key) {
     if (!isGear(id)) return stylesOf(id).find(x => x.key === key) || null;
-    const want = String(key || '').split(JOIN), got = groupsOf(id).flatMap(g => g.list.filter(x => want.includes(x.key)));
+    const want = styleKeys(key), got = groupsOf(id).flatMap(g => g.list.filter(x => want.includes(x.key)));
     return !got.length ? null : got.length === 1 ? got[0] : { key: got.map(x => x.key).join(JOIN), c: got.map(x => x.c).join(', '), n: got.map(x => x.n).join(', '), img: (got.find(x => x.img) || got[0]).img, dots: got.filter(x => x.css).map(x => x.css) };
   }
   const score = id => { let n = rating(id); for (const x of stylesOf(id)) n = Math.max(n, rating(x.key)); return n; };
@@ -284,6 +331,7 @@
     for (const k in data.out) f['x:' + k] = '1';
     for (const k in data.extra) f['e:' + k] = '1';
     for (const k in data.gear) f['m:' + k] = gearText1(data.gear[k]);
+    for (const k in data.pal) f['p:' + k] = data.pal[k];
     for (const k in data.swaps) f['w:' + k] = data.swaps[k] || '-';
     for (const k in data.skipped) f['k:' + k] = String(data.skipped[k]);
     if (data.seasonal) f['g:seasonal'] = JSON.stringify([data.seasonal.season, data.seasonal.year, data.seasonal.skip || '']);
@@ -302,6 +350,7 @@
     else if (t === 'o') { if (v == null) delete data.ranks[id]; else try { const [n, keys, rest, at] = JSON.parse(v); if (Array.isArray(keys) && Array.isArray(rest)) data.ranks[id] = { n, keys, rest, at }; } catch (e) { /* skip */ } }
     else if (t === 'h') { if (v == null) data.shuffle = null; else try { const [slot, min, who] = JSON.parse(v); if (slot >= 15 && slot < SLOTS) data.shuffle = { slot: +slot, min: +min || 0, who: ['now', 'all'].includes(who) ? who : '' }; } catch (e) { /* skip */ } }
     else if (t === 'm') { if (v == null) delete data.gear[id]; else try { const [at, name, items, styles] = JSON.parse(v); if (items && typeof items === 'object') data.gear[id] = { at: +at || 0, name: String(name || ''), items, styles: styles || {} }; } catch (e) { /* skip */ } }
+    else if (t === 'p') { if (v == null) delete data.pal[id]; else if (/^[bsn]p?$/.test(v)) data.pal[id] = v; }
     else if (t === 'e') { if (v == null) delete data.extra[id]; else data.extra[id] = 1; }
     else if (t === 'x') { if (v == null) delete data.out[id]; else data.out[id] = 1; }
     else if (t === 'f') { if (v == null) delete data.favs[id]; else data.favs[id] = 1; }
@@ -402,7 +451,7 @@
   }
   function mergeTab(other) {
     if (!other || !Array.isArray(other.loadouts) || !other.mt) return { changed: false, newer: true };
-    const mine = data; data = Object.assign({ ratings: {}, seasons: {}, noStyle: {}, skipped: {}, ranks: {}, swaps: {}, shuffle: null, favs: {}, out: {}, extra: {}, gear: {}, duels: {}, archive: {}, seasonal: null }, other);
+    const mine = data; data = Object.assign({ ratings: {}, seasons: {}, noStyle: {}, skipped: {}, ranks: {}, swaps: {}, shuffle: null, favs: {}, out: {}, extra: {}, gear: {}, pal: {}, duels: {}, archive: {}, seasonal: null }, other);
     let f; try { f = flat(); } finally { data = mine; }
     return mergeIn(f, other.mt);
   }
@@ -841,9 +890,9 @@
   .parts{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:9px 14px;margin:10px 0 14px}.partsbox{margin:10px 0}.partsbox summary{cursor:pointer;font-weight:600}
   .stiles{display:flex;flex-wrap:wrap;gap:9px}.stiles.strip{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;overscroll-behavior-x:contain}.sgroup .stile{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch}.strip .stile{flex:none}.sgroup{margin:0 0 14px}.sgroup h2{margin-top:0}.sgroup .stile .sn{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.3}.sech{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:20px 0 10px}.sech h2{margin:0}.tile.sel{border-color:var(--gold)}
   .colh{display:flex;align-items:center;gap:10px;margin:0 0 8px;min-height:40px}.colh h2{margin:0}.colh span{flex:1;color:var(--gold);font-weight:700;font-size:13.5px}
-  .sws{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;max-width:430px;padding:3px}.sw{aspect-ratio:1;min-width:0;padding:0;border-radius:9px;border:1px solid #fff3}.sw[aria-pressed=true]{outline:3px solid var(--gold);outline-offset:1px}
+  .sws{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;max-width:350px;padding:3px}.sw{aspect-ratio:1;min-width:0;padding:0;border-radius:9px;border:1px solid #fff5}.sw[aria-pressed=true]{outline:3px solid var(--gold);outline-offset:1px}
   .pts{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:7px;max-width:640px}.pt{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;min-width:0;padding:0 0 5px;border-radius:10px;border:2px solid var(--line);background:var(--card);overflow:hidden;text-align:center}.pt i{display:block;height:36px}.pt span{display:block;padding:4px 3px 0;font-size:11.5px;line-height:1.25}.pt[aria-pressed=true]{border-color:var(--gold)}
-  .sws.strip,.pts.strip{display:flex;overflow-x:auto;max-width:none;padding:4px 3px 8px;overscroll-behavior-x:contain}.strip .sw{flex:none;width:42px}.strip .pt{flex:none;width:82px}
+  .sws.strip,.pts.strip{display:flex;overflow-x:auto;max-width:none;padding:4px 3px 8px;overscroll-behavior-x:contain}.sws.strip{display:grid;grid-template-columns:none;grid-template-rows:repeat(4,36px);grid-auto-columns:36px;grid-auto-flow:column}.strip .pt{flex:none;width:82px}
   .dots{position:absolute;right:5px;bottom:5px;display:flex;gap:3px}.dots i{width:17px;height:17px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #0008}
   .stile{width:96px;border-radius:10px;background:var(--card);border:2px solid var(--line);text-align:left;overflow:hidden}.stile[aria-pressed=true]{border-color:var(--gold)}
   .stile span{display:block}.stile .sp{height:68px;background:var(--btn)}.stile .sp img{width:100%;height:100%;object-fit:contain}
@@ -1554,12 +1603,26 @@
   // Sets or clears (k = '') the style in one slot.
   function setStyle(l, key, k) { const t = TWIN[key], st = l.styles || {}; if (t && l.items[t] && l.items[t] === l.items[key] && (st[t] || '') === (st[key] || '')) setStyle(l, t, k); if (k) (l.styles || (l.styles = {}))[key] = k; else if (l.styles) delete l.styles[key]; if (key === 'outfit' && l.styles) delete l.styles.was; }
   // Pictures of every style of an item, a row for each choice it has. cur() is what's set now, on(k) saves a new one. Null if it has none.
+  // Car items also get a way to say that the game shows other colors for them.
   function styleRows(id, cur, on, strip) {
+    const it = item(id); if (!hasColors(it)) return styleList(id, cur, on, strip);
+    const host = h('div', {}), car = it.k === 'body' || it.k === 'decal';
+    const draw = open => {
+      const pal = carPalette(id), set = v => { if (v === carPalette(id, false)) delete data.pal[id]; else data.pal[id] = v; save(); render(); draw(true); };
+      const chip = (t, me, v) => h('button', { className: 'chip', 'data-pal': v, 'aria-pressed': String(me), css: me ? 'background:#ffd84a' : '', onclick: () => set(v) }, t), p = pal[1] || '';
+      host.replaceChildren(styleList(id, cur, on, strip) || h('p', { css: 'margin:0 0 8px' }, it.n + ' has one fixed look.'),
+        !open ? h('button', { className: 'btn', 'data-tune': '1', css: 'margin:0 0 12px', onclick: () => draw(true) }, 'Not the colors Fortnite shows?')
+          : h('div', { className: 'sgroup', role: 'group', 'aria-label': 'Which colors ' + it.n + ' has' }, h('p', { css: 'margin:0 0 8px' }, 'Pick what Fortnite shows for ' + it.n + '. It\'s remembered for this one.'),
+            h('div', { className: 'chips' }, car && [['s', 'Small grid (' + gridFor(it, 's').length + ')'], ['b', 'Big grid (' + gridFor(it, 'b').length + ')'], ['n', 'No grid']].map(([g, t]) => chip(t, pal[0] === g, g + p)), chip('Painted styles', !!p, pal[0] + (p ? '' : 'p')))));
+    };
+    draw(false); return host;
+  }
+  function styleList(id, cur, on, strip) {
     const it = item(id), gear = isGear(id), groups = gear ? groupsOf(id).map(g => Object.assign({}, g, { list: g.list.filter(x => !data.noStyle[x.key]) })).filter(g => g.list.length) : stylesOf(id).length ? [{ name: 'Style', first: 'Default', list: stylesOf(id) }] : [];
     if (!groups.length) return null;
     const box = h('div', {}), rows = groups.map(g => {
-      const mine = () => { const w = String(cur() || '').split(JOIN); return g.list.find(x => w.includes(x.key)) || null; };
-      const pick = x => { const keep = gear ? groups.filter(o => o !== g).flatMap(o => o.list.filter(y => String(cur() || '').split(JOIN).includes(y.key))) : []; on(groups.flatMap(o => o.list).filter(y => y === x || keep.includes(y)).map(y => y.key).join(JOIN)); draw(); };
+      const mine = () => { const w = styleKeys(cur()); return g.list.find(x => w.includes(x.key)) || null; };
+      const pick = x => { const keep = gear ? groups.filter(o => o !== g).flatMap(o => o.list.filter(y => styleKeys(cur()).includes(y.key))) : []; on(groups.flatMap(o => o.list).filter(y => y === x || keep.includes(y)).map(y => y.key).join(JOIN)); draw(); };
       const make = (x, n, pic) => { const k = x ? x.key : id, b = h('button', { className: 'stile', title: n, onclick: () => pick(x) }, h('span', { className: 'sp' }, pic ? h('img', { src: pic, alt: '', loading: 'lazy' }) : ''), h('span', { className: 'sn' }, n), h('span', { className: 'sr' }, rating(k) && (x || !gear) ? '\u2605' + starText(rating(k)) : x ? '\u00a0' : 'Default')); b.x = x; return b; };
       if (g.col) {
         const say = h('span', {}), clear = h('button', { className: 'btn', 'data-nocolor': '1', onclick: () => pick(null) }, g.first), grid = g.col === 'grid';
@@ -1576,9 +1639,9 @@
   }
   // Right after picking something with styles: which one? The item is already in the slot, so closing this is fine too.
   function styleStep(id, at, keys, back) {
-    const one = groupsOf(id).length === 1, done = () => { closeModal(); render(); };
-    const rows = styleRows(id, () => (data.loadouts[at].styles || {})[keys[0]], k => { const c = data.loadouts[at]; for (const z of keys) if (c.items[z] === id) setStyle(c, z, k); save(); render(); if (one) done(); });
-    modal('scroll', h('div', {}, h('h3', {}, (listedGroups(id).length ? 'Which style of ' : 'Which color for ') + item(id).n + '?'), h('button', { className: 'btn', onclick: back }, 'Back'), h('button', { className: 'btn main', onclick: done }, 'Done')), colorsFor(id).length > 0 && h('p', { 'data-step': id }, 'Pick one you have unlocked. Not every car item comes in every color.'), rows);
+    const one = () => groupsOf(id).length === 1, done = () => { closeModal(); render(); };
+    const rows = styleRows(id, () => (data.loadouts[at].styles || {})[keys[0]], k => { const c = data.loadouts[at]; for (const z of keys) if (c.items[z] === id) setStyle(c, z, k); save(); render(); if (one()) done(); });
+    modal('scroll', h('div', {}, h('h3', {}, (listedGroups(id).length ? 'Which style of ' : 'Which color for ') + item(id).n + '?'), h('button', { className: 'btn', onclick: back }, 'Back'), h('button', { className: 'btn main', onclick: done }, 'Done')), colorsFor(id).length > 0 && h('p', { 'data-step': id }, 'Pick one you have unlocked.' + (ONE_WAY[item(id).k] ? ' Not all of these come in every color.' : '')), rows);
   }
 
   // A skin picked by hand gets its own items back in place of the ones in that slot, which stay saved with the skin they were on.
@@ -3289,6 +3352,7 @@
         if (j.swaps) { data.swaps = {}; for (const k in j.swaps) applyFlat('w:' + k, j.swaps[k] || '-'); }
         if (j.ranks) { data.ranks = {}; for (const k in j.ranks) applyFlat('o:' + k, JSON.stringify([j.ranks[k].n, j.ranks[k].keys, j.ranks[k].rest, j.ranks[k].at])); }
         if (j.archive) data.archive = {}; flatKeys(j.archive, 'a');
+        if (j.pal && typeof j.pal === 'object') { data.pal = {}; for (const k in j.pal) applyFlat('p:' + k.toLowerCase(), String(j.pal[k])); }
         if (j.gear && typeof j.gear === 'object') { data.gear = {}; for (const k in j.gear) if (j.gear[k]) applyFlat('m:' + k.toLowerCase(), JSON.stringify([j.gear[k].at, j.gear[k].name, j.gear[k].items, j.gear[k].styles])); }
         if (j.version >= 3) applyFlat('g:seasonal', j.seasonal ? JSON.stringify([j.seasonal.season, j.seasonal.year, j.seasonal.skip || '']) : null);
         save(); closeModal(); status('Backup restored.'); render();
@@ -3299,7 +3363,7 @@
       h('textarea', { readOnly: true, value: text || 'No loadouts set up yet.', 'aria-label': 'Loadout list' }),
       h('div', { className: 'row2' },
         h('button', { className: 'btn main', onclick: () => {
-          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ version: 3, exported: new Date().toISOString(), loadouts: data.loadouts, ratings: data.ratings, seasons: data.seasons, noStyle: data.noStyle, duels: data.duels, skipped: data.skipped, ranks: data.ranks, swaps: data.swaps, shuffle: data.shuffle, favs: data.favs, out: data.out, extra: data.extra, gear: data.gear, archive: data.archive, seasonal: data.seasonal }, null, 1)], { type: 'application/json' })), download: 'fortnite-loadouts.json' });
+          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ version: 3, exported: new Date().toISOString(), loadouts: data.loadouts, ratings: data.ratings, seasons: data.seasons, noStyle: data.noStyle, pal: data.pal, duels: data.duels, skipped: data.skipped, ranks: data.ranks, swaps: data.swaps, shuffle: data.shuffle, favs: data.favs, out: data.out, extra: data.extra, gear: data.gear, archive: data.archive, seasonal: data.seasonal }, null, 1)], { type: 'application/json' })), download: 'fortnite-loadouts.json' });
           root.append(a); a.click(); a.remove();
         } }, 'Download backup'),
         h('button', { className: 'btn', onclick: () => file.click() }, 'Restore from file'), file,
