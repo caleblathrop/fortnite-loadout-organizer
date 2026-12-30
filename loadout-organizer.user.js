@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      5.5
+// @version      5.6
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -152,6 +152,11 @@
     const it = item(id); if (!it || !it.v) return NONE;
     let all = groupCache.get(it);
     if (!all) groupCache.set(it, all = it.v.map(ch => ({ name: nice(ch.l || ch.c).replace(/^./, m => m.toUpperCase()), first: ch.d ? nice(ch.d) : 'Default', list: ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.l || ch.c), n: nice(o.n), img: o.sw || !o.im ? '' : /^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im, sw: o.sw ? o.im : '' })) })));
+    if (all.length > 1 && !all.named) {   // the same name in two choices, like Thorn as the top and the bottom blade: say which one
+      const seen = {}; for (const g of all) for (const n of new Set([g.first, ...g.list.map(x => x.n)])) seen[n] = (seen[n] || 0) + 1;
+      for (const g of all) for (const x of g.list) if (seen[x.n] > 1) x.full = g.name + ' ' + x.n;
+      all.named = true;
+    }
     return all;
   }
   // ---------- Styles of instruments and cars ----------
@@ -283,7 +288,7 @@
   function styleById(id, key) {
     if (!isGear(id)) return stylesOf(id).find(x => x.key === key) || null;
     const want = styleKeys(key), got = groupsOf(id).flatMap(g => g.list.filter(x => want.includes(x.key)));
-    return !got.length ? null : got.length === 1 ? got[0] : { key: got.map(x => x.key).join(JOIN), c: got.map(x => x.c).join(', '), n: got.map(x => x.n).join(', '), img: (got.find(x => x.img) || got[0]).img, dots: got.filter(x => x.css).map(x => x.css) };
+    return !got.length ? null : got.length === 1 ? (got[0].full ? Object.assign({}, got[0], { n: got[0].full }) : got[0]) : { key: got.map(x => x.key).join(JOIN), c: got.map(x => x.c).join(', '), n: got.map(x => x.full || x.n).join(', '), img: (got.find(x => x.img) || got[0]).img, dots: got.filter(x => x.css).map(x => x.css) };
   }
   const score = id => { let n = rating(id); for (const x of stylesOf(id)) n = Math.max(n, rating(x.key)); return n; };
   // Season tags. A style can have its own tags; a style with none uses the skin's tags.
@@ -473,7 +478,7 @@
   }
   async function loadCatalog(force) {
     const c = get('lo.catalog', null);
-    if (!force && c && c.v === 4 && Date.now() - c.ts < CATALOG_DAYS * 864e5 && c.items) { catalog = c.items; return; }
+    if (!force && c && c.v === 5 && Date.now() - c.ts < CATALOG_DAYS * 864e5 && c.items) { catalog = c.items; return; }
     // If the catalog site is down, the saved copy still works.
     try { await fetchCatalog(); } catch (e) { if (force || !(c && c.v >= 2 && c.items)) throw e; catalog = c.items; }
   }
@@ -500,7 +505,9 @@
         // A decal's description names its car: 'Go for gold. Chevrolet Corvette ZR1 custom decal.'
         if (k === 'decal') { const f = String(it.description || '').trim().split(/[.!?]\s+/).pop(); if (/\b(decal|style)\b/i.test(f)) out[id].f = f; }
         // Styles: each option after the default one. d is the default's own name, l what the game calls the choice.
-        const vs = (it.variants || []).filter(ch => ch && Array.isArray(ch.options) && ch.options.length > 1 && ch.options.length <= (k === 'outfit' ? 30 : 250) && !/numeric|jersey|number/i.test(String(ch.type) + ' ' + String(ch.channel)));
+        // Shirt numbers are left out. On gear only a list of plain numbers is, because the Omni Sword's bottom blade is filed as 'Numeric' and its color as 'JerseyColor'.
+        const shirt = ch => k === 'outfit' ? /numeric|jersey|number/i.test(String(ch.type) + ' ' + String(ch.channel)) : ch.options.every(o => /^\s*\d+\s*$/.test(String(o.name || o.tag)));
+        const vs = (it.variants || []).filter(ch => ch && Array.isArray(ch.options) && ch.options.length > 1 && ch.options.length <= (k === 'outfit' ? 30 : 250) && !shirt(ch));
         if (vs.length) {
           out[id].v = vs.map(ch => ({ c: String(ch.channel || ch.type || 'Style'), l: String(ch.type || ch.channel || 'Style'), d: String(ch.options[0].name || ''), o: ch.options.slice(1).map(o => ({ t: String(o.tag), n: String(o.name || o.tag), im: String(o.image || '').replace(STYLE_IMG, '') })) }));
         }
@@ -518,7 +525,7 @@
       }
     } catch (e) { /* no banners this time */ }
     catalog = out;
-    try { put('lo.catalog', { v: 4, ts: banners ? Date.now() : 1, items: out }); } catch (e) { /* too large to cache, keep in memory */ }
+    try { put('lo.catalog', { v: 5, ts: banners ? Date.now() : 1, items: out }); } catch (e) { /* too large to cache, keep in memory */ }
   }
   async function fnggMap() {
     const r = await fetch('/api/items.json', { credentials: 'include', cache: 'no-cache' });
@@ -892,7 +899,7 @@
   .colh{display:flex;align-items:center;gap:10px;margin:0 0 8px;min-height:40px}.colh h2{margin:0}.colh span{flex:1;color:var(--gold);font-weight:700;font-size:13.5px}
   .sws{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;max-width:350px;padding:3px}.sw{aspect-ratio:1;min-width:0;padding:0;border-radius:9px;border:1px solid #fff5}.sw[aria-pressed=true]{outline:3px solid var(--gold);outline-offset:1px}
   .pts{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:7px;max-width:640px}.pt{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;min-width:0;padding:0 0 5px;border-radius:10px;border:2px solid var(--line);background:var(--card);overflow:hidden;text-align:center}.pt i{display:block;height:36px}.pt span{display:block;padding:4px 3px 0;font-size:11.5px;line-height:1.25}.pt[aria-pressed=true]{border-color:var(--gold)}
-  .sws.strip,.pts.strip{display:flex;overflow-x:auto;max-width:none;padding:4px 3px 8px;overscroll-behavior-x:contain}.sws.strip{display:grid;grid-template-columns:none;grid-template-rows:repeat(4,36px);grid-auto-columns:36px;grid-auto-flow:column}.strip .pt{flex:none;width:82px}
+  .pts.strip{display:flex;overflow-x:auto;max-width:none;padding:4px 3px 8px;overscroll-behavior-x:contain}.sws.strip{grid-template-columns:repeat(7,36px);width:max-content;max-width:100%;max-height:318px;overflow:hidden auto;padding:4px 10px 4px 4px}.strip .pt{flex:none;width:82px}
   .dots{position:absolute;right:5px;bottom:5px;display:flex;gap:3px}.dots i{width:17px;height:17px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #0008}
   .stile{width:96px;border-radius:10px;background:var(--card);border:2px solid var(--line);text-align:left;overflow:hidden}.stile[aria-pressed=true]{border-color:var(--gold)}
   .stile span{display:block}.stile .sp{height:68px;background:var(--btn)}.stile .sp img{width:100%;height:100%;object-fit:contain}
@@ -1800,7 +1807,7 @@
       info, grid);
     draw();
     if (look && !NO_COLOR.has(s.kinds[0])) { const need = [look, ...all.map(x => x.i.toLowerCase())]; if (needColors(need).length) fetchColors(need, null, () => !grid.isConnected).then(() => { const box = grid.isConnected && grid.closest('.box'); if (box && box.scrollTop < 60 && order === 'best') draw(); }); }   // better order once the colors are in, unless you're already browsing
-    for (const x of strip ? strip.querySelectorAll('[aria-pressed=true]') : []) { const w = x.parentNode; if (w.scrollWidth > w.clientWidth) w.scrollLeft = x.offsetLeft - w.offsetLeft - 60; }   // the style it wears now is in view
+    for (const x of strip ? strip.querySelectorAll('[aria-pressed=true]') : []) { const w = x.parentNode; if (w.scrollWidth > w.clientWidth) w.scrollLeft = x.offsetLeft - w.offsetLeft - 60; if (w.scrollHeight > w.clientHeight && w.classList.contains('sws')) w.scrollTop = x.offsetTop - w.offsetTop - 130; }   // the style it wears now is in view
   }
 
   // ---------- Saved loadouts ----------
