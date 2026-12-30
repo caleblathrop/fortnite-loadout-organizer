@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      5.0
+// @version      5.1
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -64,7 +64,7 @@
   else (async () => {
     try {
       if (typeof GM === 'undefined' || !GM.getValue) throw new Error('this script manager has neither GM_getValue nor GM.getValue');
-      const keys = GM.listValues ? await GM.listValues() : ['lo.data', 'lo.rev', 'lo.syncWait', 'lo.owned', 'lo.catalog', 'lo.sync', 'lo.syncLast', 'lo.new', 'lo.autoAdd', 'lo.autoCheck', 'lo.useStyles', 'lo.myLockerId', 'lo.want', 'lo.quiet'];
+      const keys = GM.listValues ? await GM.listValues() : ['lo.data', 'lo.rev', 'lo.syncWait', 'lo.colors', 'lo.matchParts', 'lo.beforeMatch', 'lo.owned', 'lo.catalog', 'lo.sync', 'lo.syncLast', 'lo.new', 'lo.autoAdd', 'lo.autoCheck', 'lo.useStyles', 'lo.myLockerId', 'lo.want', 'lo.quiet'];
       for (const k of keys) { const v = await GM.getValue(k); if (v != null) CACHE[k] = v; }
     } catch (e) { showStartError(e); return; }
     start();
@@ -323,7 +323,7 @@
   }
   async function loadCatalog(force) {
     const c = get('lo.catalog', null);
-    if (!force && c && c.v === 3 && Date.now() - c.ts < CATALOG_DAYS * 864e5 && c.items) { catalog = c.items; return; }
+    if (!force && c && c.v === 4 && Date.now() - c.ts < CATALOG_DAYS * 864e5 && c.items) { catalog = c.items; return; }
     // If the catalog site is down, the saved copy still works.
     try { await fetchCatalog(); } catch (e) { if (force || !(c && c.v >= 2 && c.items)) throw e; catalog = c.items; }
   }
@@ -346,6 +346,7 @@
           i: it.id, n: it.name || it.id, k, r, sr: it.series ? it.series.value : '', s: it.set ? it.set.value : '',
           img: im.smallIcon || im.small || im.icon || im.large || '', a: it.added || ''
         };
+        const h = themesIn([it.name, it.set && it.set.value, it.description, (it.searchTags || []).join(' ')].join(' ')); if (h.length) out[id].h = h; else out[id].h = NONE;
         // A decal's description names its car: 'Go for gold. Chevrolet Corvette ZR1 custom decal.'
         if (k === 'decal') { const f = String(it.description || '').trim().split(/[.!?]\s+/).pop(); if (/\b(decal|style)\b/i.test(f)) out[id].f = f; }
         // Styles: each option after the default one. d is the default's own name, l what the game calls the choice.
@@ -367,7 +368,7 @@
       }
     } catch (e) { /* no banners this time */ }
     catalog = out;
-    try { put('lo.catalog', { v: 3, ts: banners ? Date.now() : 1, items: out }); } catch (e) { /* too large to cache, keep in memory */ }
+    try { put('lo.catalog', { v: 4, ts: banners ? Date.now() : 1, items: out }); } catch (e) { /* too large to cache, keep in memory */ }
   }
   async function fnggMap() {
     const r = await fetch('/api/items.json', { credentials: 'include', cache: 'no-cache' });
@@ -736,6 +737,7 @@
   .rimg{height:400px;position:relative;cursor:zoom-in}
   .rname{font-size:23px;font-weight:800;line-height:1.25;color:var(--text)!important}.rsub{margin:3px 0 0;color:var(--dim)!important}.rsub.hot{color:var(--gold)!important}.rcard .srow{margin:10px 0 4px}
   .rcard h2{margin:18px 0 8px}.rcard .extra,.rcard .step{margin-top:14px}.keys{color:var(--dim)!important;font-size:12.5px;margin-top:14px}
+  .parts{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:9px 14px;margin:10px 0 14px}.partsbox{margin:10px 0}.partsbox summary{cursor:pointer;font-weight:600}
   .stiles{display:flex;flex-wrap:wrap;gap:9px}.stiles.strip{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;overscroll-behavior-x:contain}.sgroup .stile{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch}.strip .stile{flex:none}.sgroup{margin:0 0 14px}.sgroup h2{margin-top:0}.sgroup .stile .sn{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.3}.sech{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:20px 0 10px}.sech h2{margin:0}.tile.sel{border-color:var(--gold)}
   .stile{width:96px;border-radius:10px;background:var(--card);border:2px solid var(--line);text-align:left;overflow:hidden}.stile[aria-pressed=true]{border-color:var(--gold)}
   .stile span{display:block}.stile .sp{height:68px;background:var(--btn)}.stile .sp img{width:100%;height:100%;object-fit:contain}
@@ -975,7 +977,7 @@
     const outfits = catalog ? ownedOf(['outfit']) : [], used = new Set(data.loadouts.flatMap(l => [l.items.outfit, homeId(l)])), ph = phone();
     const unused = outfits.filter(o => !used.has(o.i.toLowerCase())).length, filled = data.loadouts.filter((l, i) => l.items.outfit || isShuffle(i)).length, off = busy || !outfits.length;
     const act = f => () => { menuOpen = false; renderTop(); f(); };
-    const menu = [['Get new items', getNew, busy, ph], ['Unused outfits', unusedModal, off, true], ['Auto-fill empty', autoFillModal, off, true], ['Shuffle loadout', shuffleModal, off, true], ['Update locker', lockerModal, busy, true], ['Backup', backupModal, busy, true]].filter(x => x[3]);
+    const menu = [['Get new items', getNew, busy, ph], ['Unused outfits', unusedModal, off, true], ['Match items to skins', matchAllModal, off, true], ['Auto-fill empty', autoFillModal, off, true], ['Shuffle loadout', shuffleModal, off, true], ['Update locker', lockerModal, busy, true], ['Backup', backupModal, busy, true]].filter(x => x[3]);
     const more = h('div', { className: 'more' },
       h('button', { className: ph ? 'tab' : 'btn', 'data-more': '1', 'aria-expanded': String(menuOpen), onclick: () => { menuOpen = !menuOpen; renderTop(); } }, ph && icon('more'), 'More'),
       menuOpen && [h('div', { className: 'shade', onclick: () => { menuOpen = false; renderTop(); } }), h('div', { className: 'menu', role: 'menu' }, menu.map(([t, f, dis]) => h('button', { role: 'menuitem', disabled: dis, onclick: act(f) }, t)))]);
@@ -1081,7 +1083,7 @@
           h('div', { className: 'chips one', role: 'group', 'aria-label': 'Season tags' }, SEASONS.map(t => seasonChip(l.tags || (l.tags = []), t, () => { save(); render(); })),
             (l.tags || []).filter(t => !SEASONS.includes(t)).map(t => h('button', { className: 'chip', title: 'Remove this old tag', onclick: () => { l.tags = l.tags.filter(x => x !== t); save(); render(); } }, t + ' \u00d7'))),
           h('div', { className: 'row2 acts' },
-            h('button', { className: 'btn', disabled: !oid, onclick: () => { const n = fillFromSet(l); save(); status(n ? n + ' matching items added from the outfit\'s set.' : 'No unused matching items from this outfit\'s set.'); } }, 'Fill from set'),
+            h('button', { className: 'btn main', 'data-suggest': '1', disabled: !oid, onclick: () => suggestModal(sel) }, 'Suggest items'),
             h('button', { className: 'btn', onclick: () => moveModal(sel) }, 'Move or copy'),
             h('button', { className: 'btn', disabled: !Object.keys(l.items).length && !l.name, onclick: () => clearModal(sel) }, 'Clear')),
           edSwaps(l),
@@ -1206,6 +1208,162 @@
     return list.sort((a, b) => a.n.localeCompare(b.n));
   }
 
+  // ---------- What goes with a skin ----------
+  // Every item gets points for each thing it shares with the skin: set, names, series, theme and colors. Your ratings and
+  // how often you already use it count too. Colors are read once from the pictures and kept on this device.
+  const THEMES = {
+    ice: /\b(ic(e|y|icle)s?|frost\w*|frozen|freez\w*|snow\w*|glaci\w*|arctic|polar|blizzard|cryo\w*|chill\w*|winter\w*)\b/, fire: /\b(fire\w*|flam\w+|inferno|burn\w*|embers?|magma|lava|molten|blaz\w+|phoenix|volcan\w*|scorch\w*|ignit\w*|heat\w*)\b/,
+    space: /\b(space\w*|astro\w*|cosm\w+|galax\w+|galactic|nebula|lunar|moon\w*|orbit\w*|alien\w*|ufo|planet\w*|celestial|stellar|interstellar|comet|meteor\w*|asteroid)\b/, robot: /\b(mech\w*|robot\w*|cyber\w*|android|drone|machine\w*|\w*bot|circuit\w*|hologra\w*|laser\w*|automat\w*)\b/,
+    cat: /\b(cats?|kitt\w+|meow\w*|feline|paws?|purr\w*|lynx|tiger|panther|leopard|lion)\b/, dog: /\b(dogs?|dogg\w*|wolf|wolves|werewol\w+|hounds?|pups?|puppy|howl\w*|canine|fox\w*)\b/, bear: /\b(bears?|pandas?|cuddl\w+|teddy)\b/, bunny: /\b(bunn\w+|rabbits?|hops?|carrots?)\b/,
+    bird: /\b(birds?|raven\w*|crow|eagle\w*|owl|feather\w*|chicken|cluck\w*|duck|quack\w*|talons?|beak)\b/, dragon: /\b(dragon\w*|drakes?|wyrm|wyvern)\b/, dino: /\b(dino\w*|rex|raptors?|jurassic|fossil)\b/, bug: /\b(bugs?|insect\w*|spider\w*|webs?|arachn\w*|bees?|butterfl\w+|moth|scorpion)\b/,
+    skull: /\b(skull\w*|skelet\w*|bones?|undead|grave\w*|reaper|zombie\w*|crypt\w*|ghoul\w*|death\w*)\b/, spooky: /\b(halloween|ghost\w*|haunt\w*|witch\w*|pumpkin\w*|vampir\w*|bats?|spook\w*|curs\w+|coffin|fright\w*|jack-?o\w*)\b/, xmas: /\b(christmas|santa\w*|holidays?|gingerbread|jingl\w*|merry|elf|elves|nutcracker|ornaments?|winterfest|yule\w*|reindeer|mistletoe|candy cane\w*|krampus|sleigh)\b/,
+    candy: /\b(cand\w+|sweets?|sugar\w*|cupcake|lollipop|choco\w*|donuts?|cakes?|gumm\w+|bubble ?gum|sprinkl\w*)\b/, food: /\b(pizza|burgers?|tacos?|bananas?|peely|fries|chef|noodles?|tomato\w*|cook\w*|sushi|waffle|pickles?|fishsticks?)\b/, ocean: /\b(sharks?|fish\w*|seas?|ocean\w*|aqua\w*|tidal|wav(e|es)|coral|scuba|submar\w*|mermaid|octop\w*|tentacle\w*|deep sea|kraken)\b/, pirate: /\b(pirate\w*|plunder\w*|anchors?|buccaneer|swashbuckl\w*|treasure|cutlass)\b/,
+    knight: /\b(knight\w*|medieval|castle|valor|crusad\w*|chivalr\w*|paladin|excalibur)\b/, royal: /\b(royal\w*|kings?|queens?|crowns?|throne|regal|emperor|empress|princess|prince)\b/, ninja: /\b(ninja\w*|samurai|shinobi|katana|kunai|ronin|shogun|oni|shuriken)\b/, army: /\b(tactical|soldiers?|recon|commando\w*|military|troopers?|camo\w*|operative|battalion|combat|sergeant|munitions?|special forces)\b/,
+    gold: /\b(gold\w*|midas|gild\w*|24k|bling|luxur\w*|diamonds?)\b/, nature: /\b(leaf\w*|leaves|flowers?|floral|vines?|forest|bloom\w*|petals?|garden\w*|nature|roots?|woods?|wooden|bamboo|moss\w*|autumn|harvest|jungle)\b/, west: /\b(cowboys?|western|sheriff|cactus|outlaws?|saddle|rodeo|desert|wild west|lasso)\b/, egypt: /\b(pharaoh\w*|mumm\w+|sphinx|tombs?|ankh|scarab|pyramid\w*|oasis)\b/,
+    music: /\b(guitar\w*|djs?|music\w*|bands?|beats?|punk\w*|disco\w*|concert|boombox|headphones|drums?|bass|rockstar|rock and roll|vinyl|k-?pop|idol)\b/, sport: /\b(soccer|football|basketball|goals?|athlet\w*|gym|trophy|stadium|referee|hockey|baseball|dunk\w*|ski\w*|surf\w*|skate\w*|snowboard\w*|touchdown)\b/, race: /\b(rac(e|er|ing|eway)|speedway|driver|turbo|motor\w*|engine|exhaust|drift\w*|pit stop)\b/, magic: /\b(magic\w*|wizard\w*|spell\w*|arcane|mystic\w*|runes?|runic|sorcer\w*|enchant\w*|potion|occult|alchem\w*)\b/,
+    holy: /\b(angel\w*|heaven\w*|halo|seraph\w*|divine|ascen\w*|valkyrie)\b/, demon: /\b(demon\w*|devil\w*|hell\w*|infernal|horns?|horned|diabolic\w*)\b/, neon: /\b(neon\w*|glow\w*|synth\w*|retro\w*|arcade|pixel\w*|vapor\w*|8-?bit)\b/, toy: /\b(toons?|toony|cartoon\w*|toys?|plush\w*|balloons?|doodle\w*|sketch\w*|puppets?)\b/, storm: /\b(lightning|thunder\w*|electr\w*|volt\w*|shock\w*|tempest)\b/,
+    gem: /\b(crystal\w*|gems?|prism\w*|shard\w*|geode|amethyst|ruby|sapphire|emerald)\b/, dark: /\b(shadow\w*|midnight|void\w*|noir|eclipse|darkness|nightmare\w*|obsidian)\b/, love: /\b(hearts?|loves?|lovely|valentine\w*|cupid|crush|romance)\b/, crime: /\b(heist\w*|vault\w*|gang\w*|mob|cash|bank|robber\w*|spy|spies|undercover|secret agent)\b/, school: /\b(school|varsity|student|class(room)?|homework|anime|manga)\b/, steam: /\b(steampunk|gears?|cogs?|clockwork|brass)\b/, slime: /\b(slim(e|y)|slurp\w*|toxic|ooze|goo\w*|radioactive|biohazard|acid)\b/, hero: /\b(superhero\w*|heroic|capes?|vigilante|masked)\b/, veggie: /\b(guac\w*|avocado|melon|pineapple|strawberr\w*|berr(y|ies)|fruits?|lemon|citrus)\b/
+  };
+  const THEME_NAME = { ice: 'ice and snow', fire: 'fire', space: 'space', robot: 'robots', cat: 'cats', dog: 'wolves and dogs', bear: 'bears', bunny: 'bunnies', bird: 'birds', dragon: 'dragons', dino: 'dinosaurs', bug: 'bugs', skull: 'skulls', spooky: 'spooky', xmas: 'Christmas', candy: 'candy', food: 'food', ocean: 'ocean', pirate: 'pirates', knight: 'knights', royal: 'royal', ninja: 'ninjas', army: 'military', gold: 'gold', nature: 'nature', west: 'western', egypt: 'Egypt', music: 'music', sport: 'sports', race: 'racing', magic: 'magic', holy: 'angels', demon: 'demons', neon: 'neon', toy: 'cartoon', storm: 'lightning', gem: 'crystals', dark: 'shadows', love: 'hearts', crime: 'heists', school: 'school and anime', steam: 'steampunk', slime: 'slime', hero: 'heroes', veggie: 'fruit' };
+  const themesIn = t => { const s = String(t).toLowerCase(); return Object.keys(THEMES).filter(k => THEMES[k].test(s)); };
+  // Words that say little about what something looks like.
+  const DULL = new Set('the and for with from your this that pack back bling wrap glider contrail pickaxe axes axe blade blades edge style skin outfit emote dance custom decal wheels trail boost team squad crew elite super ultra mega original classic special edition fortnite battle royale number part duo'.split(' '));
+  const wordsOf = x => (x.n + ' ' + x.s).toLowerCase().replace(/['\u2019]s\b/g, '').split(/[^a-z0-9\u00c0-\uffff]+/).filter(w => w.length > 3 && !DULL.has(w) && !/^\d+$/.test(w));
+  let facts = null;
+  // How rare each word and theme is in the whole catalog, so a shared rare one counts for more.
+  function matchFacts() {
+    if (facts && facts.of === catalog) return facts;
+    const words = new Map(), themes = new Map(), info = new Map(); let n = 0;
+    for (const k in catalog) {
+      const x = catalog[k]; if (x.k === 'banner') continue; n++;
+      const w = [...new Set(wordsOf(x))], h = x.h || themesIn(x.n + ' ' + x.s); info.set(k, { w, h });
+      for (const y of w) words.set(y, (words.get(y) || 0) + 1);
+      for (const y of h) themes.set(y, (themes.get(y) || 0) + 1);
+    }
+    const top = Math.log(Math.max(n, 2)), weight = m => { const o = {}; for (const [k, c] of m) o[k] = Math.log(n / c) / top; return o; };
+    return facts = { of: catalog, words, info, theme: weight(themes) };
+  }
+
+  // ---- Colors ----
+  const lab = (r, g, b) => {
+    const f = v => { v /= 255; return v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }, R = f(r), G = f(g), B = f(b);
+    const l = Math.cbrt(.4122214708 * R + .5363325363 * G + .0514459929 * B), m = Math.cbrt(.2119034982 * R + .6806995451 * G + .1073969566 * B), s = Math.cbrt(.0883024619 * R + .2817188376 * G + .6299787005 * B);
+    return [.2104542553 * l + .793617785 * m - .0040720468 * s, 1.9779984951 * l - 2.428592205 * m + .4505937099 * s, .0259040371 * l + .7827717662 * m - .808675766 * s];
+  };
+  // The main colors of a picture: up to 6 groups of [lightness, a, b, share]. On skins, plain skin tones count for less.
+  function paletteOf(px, person) {
+    const bins = new Map();
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 140) continue;
+      const k = (px[i] >> 4) << 8 | (px[i + 1] >> 4) << 4 | px[i + 2] >> 4, b = bins.get(k) || [0, 0, 0, 0]; b[0] += px[i]; b[1] += px[i + 1]; b[2] += px[i + 2]; b[3]++; bins.set(k, b);
+    }
+    let list = [...bins.values()].map(b => { const c = lab(b[0] / b[3], b[1] / b[3], b[2] / b[3]), ch = Math.hypot(c[1], c[2]), hue = Math.atan2(c[2], c[1]) * 57.3; return [c[0], c[1], c[2], person && ch > .035 && ch < .125 && hue > 25 && hue < 78 && c[0] > .42 ? b[3] * .25 : b[3]]; });
+    const out = [];
+    while (list.length && out.length < 6) {
+      const vivid = c => c[3] * (1 + 6 * Math.hypot(c[1], c[2])), top = list.reduce((a, c) => vivid(c) > vivid(a) ? c : a), near = [], far = [];
+      for (const c of list) (Math.hypot((c[0] - top[0]) * .6, c[1] - top[1], c[2] - top[2]) < .085 ? near : far).push(c);
+      const w = near.reduce((n, c) => n + c[3], 0); out.push([0, 1, 2].map(i => near.reduce((n, c) => n + c[i] * c[3], 0) / w).concat(w)); list = far;
+    }
+    const all = out.reduce((n, c) => n + c[3], 0) || 1;
+    return out.map(c => [c[0], c[1], c[2], c[3] / all]).filter(c => c[3] > .025);
+  }
+  const packPal = p => p.map(c => [c[0] * 1000, c[1] * 1000 + 500, c[2] * 1000 + 500, c[3] * 1000].map(v => Math.max(0, Math.min(1295, Math.round(v))).toString(36).padStart(2, '0')).join('')).join('');
+  const openPal = t => { const o = []; for (let i = 0; i + 8 <= t.length; i += 8) { const v = [0, 2, 4, 6].map(j => parseInt(t.substr(i + j, 2), 36)); o.push([v[0] / 1000, (v[1] - 500) / 1000, (v[2] - 500) / 1000, v[3] / 1000]); } return o; };
+  let palText = get('lo.colors', null) || {}, noPal = new Set(), pals = new Map(), colorsFail = false;
+  const picOf = key => { const id = key.split('|')[0], x = item(id), st = key !== id && styleById(id, key); return st && st.img || x && x.img || ''; };
+  function colorsOf(key) { let p = pals.get(key); if (!p && palText[key]) { p = openPal(palText[key]); pals.set(key, p); } return p || null; }
+  const needColors = keys => [...new Set(keys)].filter(k => palText[k] == null && !noPal.has(k) && picOf(k));
+  function picBytes(url) {
+    return new Promise((yes, no) => gmXhr({ method: 'GET', url, timeout: 30000, anonymous: true, responseType: 'arraybuffer', onload: r => r.status === 200 && r.response && typeof r.response !== 'string' ? yes(r.response) : no(new Error('no picture')), onerror: () => no(new Error('network')), ontimeout: () => no(new Error('timeout')) }));
+  }
+  const crossPic = url => new Promise((yes, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => yes(i); i.onerror = () => no(new Error('blocked')); i.src = url; });
+  let brush = null, viaPage = false;
+  async function readColors(key) {
+    const url = picOf(key); let pic = null;
+    let raw = null; if (!viaPage) try { raw = await picBytes(url); } catch (e) { if (e.message !== 'no picture') throw e; }
+    if (raw) pic = await createImageBitmap(new Blob([raw]));
+    else { pic = await crossPic(url); viaPage = true; }   // some script managers can't hand over pictures; the page can
+    if (!brush) { const c = document.createElement('canvas'); c.width = c.height = 48; brush = c.getContext('2d', { willReadFrequently: true }); }
+    brush.clearRect(0, 0, 48, 48); brush.drawImage(pic, 0, 0, 48, 48); if (pic.close) pic.close();
+    const x = item(key.split('|')[0]); return packPal(paletteOf(brush.getImageData(0, 0, 48, 48).data, x && x.k === 'outfit'));
+  }
+  // Reads the colors still missing, a few pictures at a time. step(done, total) runs as it goes; stop() ends it early.
+  async function fetchColors(keys, step, stop) {
+    const todo = needColors(keys), total = todo.length; let done = 0, bad = 0, good = 0; if (!total || colorsFail) return;
+    const keep = () => { try { put('lo.colors', palText); } catch (e) { /* no room: keep them for now only */ } };
+    const run = async () => {
+      while (todo.length && !(stop && stop()) && !(bad >= 12 && !good)) {
+        const k = todo.shift(); try { palText[k] = await readColors(k); good++; } catch (e) { noPal.add(k); bad++; }
+        done++; if (good && good % 150 === 0) keep(); if (step) step(done, total);
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, run));
+    if (good) keep(); if (!good && bad >= 12) colorsFail = true;
+  }
+  const loud = c => c[3] * (.3 + Math.min(1, Math.hypot(c[1], c[2]) / .14)) * (c[0] < .16 ? .5 : 1);
+  // 0 to 1: how well two sets of colors go together. Strong colors count more than grays.
+  function colorFit(p, q) {
+    const side = (a, b) => { let s = 0, w = 0; for (const c of a) { let d = 9; for (const e of b) d = Math.min(d, Math.hypot((c[0] - e[0]) * .55, c[1] - e[1], c[2] - e[2]) + (e[3] < .06 ? .03 : 0)); const l = loud(c); s += l * Math.exp(-(d * d) / .0072); w += l; } return w ? s / w : 0; };
+    return .6 * side(q, p) + .4 * side(p, q);
+  }
+
+  // ---- Points ----
+  const PLAIN_SERIES = /icon|gaming|creator|legends/i, NO_COLOR = new Set(['emote', 'emoji', 'spray', 'toy', 'music', 'loadingscreen', 'banner']);
+  // How well an item goes with a skin's look. u: usage(). Returns { pts, why }.
+  function matchOf(look, id, u) {
+    const f = matchFacts(), oid = look.split('|')[0], o = item(oid), x = item(id), a = f.info.get(oid), b = f.info.get(id); if (!o || !x || !a || !b) return { pts: 0, why: '' };
+    let pts = 0, why = '', best = .16; const add = (n, t) => { pts += n; if (t && n > best) { best = n; why = t; } };
+    if (o.s && x.s === o.s) add(1.4, 'Same set');
+    else { const w = a.w.find(y => (f.words.get(y) || 0) <= 14 && b.w.includes(y)); if (w) add(.75, 'Goes with ' + w[0].toUpperCase() + w.slice(1)); }
+    if (o.sr && x.sr === o.sr) add(PLAIN_SERIES.test(o.sr) ? .06 : .34, o.sr.replace(/ series$/i, '').replace(/^./, c => c.toUpperCase()) + ' too');
+    const both = a.h.filter(y => b.h.includes(y)).sort((y, z) => f.theme[z] - f.theme[y]);
+    if (both.length) add(Math.min(.8, .62 * f.theme[both[0]] + .2 * (both.length - 1)), 'Theme: ' + THEME_NAME[both[0]]);
+    if (!NO_COLOR.has(x.k)) { const p = colorsOf(look), q = colorsOf(id); if (p && q) { const c = colorFit(p, q); add(c * .95, c > .42 ? 'Colors match' : ''); } }
+    if (o.a && x.a && o.a.slice(0, 10) === x.a.slice(0, 10)) add(.1, '');
+    // Christmas and Halloween things only belong on skins like that.
+    for (const h of ['xmas', 'spooky']) if (b.h.includes(h) && !a.h.includes(h) && !(o.s && o.s === x.s)) pts -= h === 'xmas' ? .45 : .2;
+    const r = score(id); if (r) add((r - 5) * .045, r >= 9 ? 'You rate it highly' : '');
+    const n = u && u[id] ? u[id].length : 0;
+    if (NO_COLOR.has(x.k)) { if (n) add(Math.min(.15, .02 * n), n > 4 ? 'One you use a lot' : ''); } else pts -= Math.min(.42, .07 * n);   // spread the visible items around
+    return { pts, why };
+  }
+  const PARTS = [['gear', 'Back bling, pickaxe, glider, contrail, aura', ['backpack', 'pickaxe', 'glider', 'contrail', 'aura'], true], ['emotes', 'Emotes', [1, 2, 3, 4, 5, 6, 7, 8].map(n => 'emote' + n), true], ['wraps', 'Wraps (one for all 7)', [1, 2, 3, 4, 5, 6, 7].map(n => 'wrap' + n), true],
+    ['car', 'Sports Car', ['body', 'decal', 'wheels', 'trail', 'boost'], true], ['suv', 'SUV / Truck', ['suvbody', 'suvdecal', 'suvwheels', 'suvtrail', 'suvboost'], true], ['inst', 'Instruments', ['guitar', 'bass', 'drums', 'mic', 'keytar'], true], ['side', 'Sidekick', ['sidekick'], true], ['kicks', 'Kicks (not every skin can wear them)', ['kicks'], false], ['banner', 'Banner icon', ['banner'], false]];
+  const slotKinds = key => key.startsWith('emote') ? ['emote'] : SLOT[key].kinds;   // sprays and emojis stay your own pick
+  // The best items for one slot, best first.
+  function rankFor(look, key, u, bodyId) {
+    let list = ownedOf(slotKinds(key));
+    if (key === 'body' || key === 'suvbody') list = list.filter(x => bodyFits(x.i.toLowerCase(), key));
+    if (key === 'decal' || key === 'suvdecal') list = bodyId ? list.filter(x => carsOf(x.i.toLowerCase()).includes(bodyId)) : [];
+    return list.map(x => { const id = x.i.toLowerCase(), m = matchOf(look, id, u); return { id, pts: m.pts, why: m.why }; }).filter(m => { const r = score(m.id); return !r || r > 2; }).sort((a, b) => b.pts - a.pts || (item(b.id).a || '').localeCompare(item(a.id).a || ''));
+  }
+  const TWIN_OF = { suvwheels: 'wheels', suvtrail: 'trail', suvboost: 'boost' };
+  // Suggestions for a loadout: slot -> { id, why, list }. With empty, slots that already have something are left alone.
+  function suggestFor(l, slots, empty, u) {
+    const look = homeLook(l), out = {}; if (!look) return out;
+    const has = k => out[k] ? out[k].id : l.items[k], taken = new Set(Object.entries(l.items).filter(([k]) => empty || !slots.includes(k)).map(([, v]) => v)), cache = {};
+    for (const key of slots) {
+      if (empty && l.items[key]) continue;
+      if (/^wrap/.test(key)) {   // one wrap everywhere
+        const one = Object.keys(out).find(k => /^wrap/.test(k)), mine = empty && slots.map(k => /^wrap/.test(k) && l.items[k]).find(Boolean);
+        if (mine) { out[key] = { id: mine, why: 'Like your other wraps', list: [] }; continue; }
+        if (one) { out[key] = out[one]; continue; }
+      }
+      const twin = TWIN_OF[key]; if (twin && has(twin)) { out[key] = { id: has(twin), why: 'Same as the sports car', list: out[twin] ? out[twin].list : [] }; continue; }
+      const kind = slotKinds(key).join(), body = key === 'decal' ? has('body') : key === 'suvdecal' ? has('suvbody') : '', ck = kind + body + (kind === 'body' ? key : '');
+      const list = cache[ck] || (cache[ck] = rankFor(look, key, u, body)), top = list.find(m => !taken.has(m.id));
+      if (top) { taken.add(top.id); out[key] = { id: top.id, why: top.why, list }; }
+    }
+    return out;
+  }
+  function useSuggestions(l, picks, only) {
+    let n = 0;
+    for (const key in picks) { if (only && !only.has(key)) continue; const id = picks[key].id; if (l.items[key] === id) continue; assignItem(l, key, id); n++; }
+    dropDecal(l, 'body'); dropDecal(l, 'suvbody'); return n;
+  }
+  // Every picture the suggestions need for these looks and slots.
+  const colorKeys = (looks, slots) => [...looks, ...ownedOf([...new Set(slots.flatMap(slotKinds))]).filter(x => !NO_COLOR.has(x.k)).map(x => x.i.toLowerCase())];
+
   // ---------- Cars ----------
   // Fortnite doesn't publish which bodies are SUVs or which decals fit, so this goes by names.
   // A body you've put in an SUV / Truck slot anywhere counts as one from then on.
@@ -1321,6 +1479,104 @@
     }]);
   }
 
+  // ---------- Suggestions ----------
+  const MODES = [[true, 'Only fill empty slots'], [false, 'Replace what\'s there']];
+  function modeChips(empty, on) {
+    const row = h('div', { className: 'chips', css: 'margin:12px 0', role: 'group', 'aria-label': 'What to change' });
+    const draw = () => fill(row, MODES.map(([v, t]) => h('button', { className: 'chip', 'data-empty': String(v), 'aria-pressed': String(v === empty), css: v === empty ? 'background:#ffd84a' : '', onclick: () => { empty = v; draw(); on(v); } }, t)));
+    draw(); return row;
+  }
+  // The parts you want suggestions for, remembered on this device.
+  const partsOn = () => { const p = get('lo.matchParts', null) || {}; return new Set(PARTS.filter(([k, , , def]) => k in p ? p[k] : def).map(x => x[0])); };
+  function partBoxes(on) {
+    return h('div', { className: 'parts' }, PARTS.map(([k, t]) => h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: partsOn().has(k), 'data-part': k, onchange: e => { const p = get('lo.matchParts', null) || {}; p[k] = e.target.checked; put('lo.matchParts', p); on(); } }), t)));
+  }
+  const slotsOn = () => { const p = partsOn(); return PARTS.filter(x => p.has(x[0])).flatMap(x => x[2]); };
+  const colorNote = (d, n) => 'Reading colors from the pictures: ' + d + ' of ' + n + '. This only happens once.';
+
+  // One loadout: see every suggestion, change any of them, then use them.
+  function suggestModal(i) {
+    const l0 = data.loadouts[i], look = homeLook(l0), L = lookOf(look), body = h('div', {}), note = h('p', { 'data-colors': '1' }), go = h('button', { className: 'btn main', 'data-use': '1', onclick: use }), chosen = {}, off = new Set();
+    let empty = slotsOn().some(k => !l0.items[k]), picks = {}, at = null;
+    const wrapOf = k => /^wrap/.test(k) ? 'wrap1' : k;
+    function plan() {
+      const l = data.loadouts[i], slots = slotsOn(), tmp = clone(l);
+      for (const k in chosen) if (slots.includes(k) && !(empty && l.items[k])) tmp.items[k] = chosen[k].id;   // a car you chose decides which decals fit
+      const u = usage(); picks = suggestFor(tmp, slots.filter(k => !chosen[k]), empty, u);
+      for (const k in picks) if (TWIN_OF[k] && chosen[TWIN_OF[k]]) picks[k] = { id: chosen[TWIN_OF[k]].id, why: 'Same as the sports car', list: chosen[TWIN_OF[k]].list };
+      for (const k in chosen) if (slots.includes(k) && !(empty && l.items[k])) picks[k] = chosen[k];
+      for (const k in picks) if (/^wrap/.test(k) && chosen.wrap1 && !(empty && l.items[k])) picks[k] = chosen.wrap1;
+    }
+    const live = () => Object.keys(picks).filter(k => !off.has(wrapOf(k)) && data.loadouts[i].items[k] !== picks[k].id);
+    function draw() {
+      at = null; plan(); const l = data.loadouts[i], secs = [];
+      for (const [, list] of SECTIONS) {
+        let ks = list.map(x => x[0]).filter(k => picks[k]); if (ks.length && /^wrap/.test(ks[0])) ks = [ks[0]];   // the wraps are all the same, so one tile
+        if (!ks.length) continue;
+        secs.push(h('h2', {}, SLOT[ks[0]].sec), h('div', { className: 'pick' }, ks.map(k => { const m = picks[k], x = item(m.id), same = l.items[k] === m.id, out = off.has(wrapOf(k)); return skinTile(x, { small: /^wrap/.test(k) ? 'Wraps' : slotName(k), sub: out ? 'Skipped' : same ? 'Already on' : m.why, cls: out ? 'off' : '', rate: false, onclick: () => choose(k) }); })));
+      }
+      fill(body, secs.length ? secs : h('p', {}, !slotsOn().length ? 'Pick at least one part above.' : empty ? 'Nothing is empty here. Choose "Replace what\'s there" to see other ideas.' : 'You don\'t own anything for these slots.'));
+      const n = live().length; go.disabled = !n; go.textContent = n ? 'Use ' + many(n, 'item', 'items') : 'Nothing to change';
+    }
+    // The other good matches for one slot.
+    function choose(k) {
+      at = k; const m = picks[k], w = wrapOf(k), box = body.closest('.box'); let list = m.list && m.list.length ? m.list : rankFor(look, k, usage(), k === 'decal' ? (picks.body || {}).id || data.loadouts[i].items.body : k === 'suvdecal' ? (picks.suvbody || {}).id || data.loadouts[i].items.suvbody : '');
+      const grid = h('div', { className: 'pick' });
+      fill(body, h('div', { className: 'sech' }, h('h2', {}, /^wrap/.test(k) ? 'One wrap for all 7' : slotName(k)), h('div', { className: 'row2', css: 'margin:0' }, h('button', { className: 'btn', 'data-skip': '1', onclick: () => { if (off.has(w)) off.delete(w); else off.add(w); draw(); } }, off.has(w) ? 'Use this slot again' : 'Skip this slot'), h('button', { className: 'btn', onclick: draw }, 'Back'))), grid);
+      fillGrid(grid, list, y => skinTile(item(y.id), { sub: y.why, cls: y.id === m.id ? 'sel' : '', rate: true, onclick: () => { chosen[w] = { id: y.id, why: y.why || 'Your pick', list }; off.delete(w); if (k === 'body') delete chosen.decal; if (k === 'suvbody') delete chosen.suvdecal; draw(); } }));
+      if (box) box.scrollTop = 0;
+    }
+    function use() {
+      const l = data.loadouts[i], before = clone(l), only = new Set(live()), n = useSuggestions(l, picks, only);
+      save(); closeModal(); status(many(n, 'item', 'items') + ' added to #' + (i + 1) + '.', false, ['Undo', () => { data.loadouts[i] = before; save(); }]); render();
+    }
+    modal('scroll', h('div', {}, h('h3', {}, 'Suggestions for ' + L.name), go, h('button', { className: 'btn x', 'aria-label': 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))),
+      modeChips(empty, v => { empty = v; draw(); }), h('details', { className: 'partsbox' }, h('summary', {}, 'What to suggest'), partBoxes(() => { draw(); colors(); })), note, body);
+    function colors() {
+      if (!needColors(colorKeys([look], slotsOn())).length) { note.textContent = colorsFail ? 'The pictures\' colors couldn\'t be read here, so this goes by set, series, theme and your ratings.' : 'Tap an item to see other good matches.'; return; }
+      fetchColors(colorKeys([look], slotsOn()), (d, n) => { note.textContent = colorNote(d, n); }, () => !body.isConnected).then(() => { if (!body.isConnected) return; note.textContent = colorsFail ? 'The pictures\' colors couldn\'t be read here, so this goes by set, series, theme and your ratings.' : 'Tap an item to see other good matches.'; if (!at) draw(); });
+    }
+    draw(); colors();
+  }
+
+  // Every loadout at once, best rated skins first, so they get first pick.
+  function matchAllModal() {
+    let empty = true, which = 'all', running = false; const body = h('div', {}), go = h('button', { className: 'btn main', 'data-matchall': '1', onclick: run }), last = get('lo.beforeMatch', null);
+    const targets = () => data.loadouts.map((l, i) => i).filter(i => data.loadouts[i].items.outfit && !isShuffle(i) && (which === 'all' || (which === 'season') === (i < SEASONAL)));
+    const say = () => { const n = targets().filter(i => slotsOn().some(k => !empty || !data.loadouts[i].items[k])).length; go.disabled = !n || !slotsOn().length; go.textContent = n ? (empty ? 'Fill ' : 'Redo ') + many(n, 'loadout', 'loadouts') : 'Nothing to do'; };
+    function setup() {
+      fill(body, h('p', {}, 'Picks the best matching items you own for each skin, by set, series, theme, colors and your ratings. It spreads items around so the same few don\'t show up everywhere. Music and loading screens are left alone.'),
+        modeChips(empty, v => { empty = v; warn.style.display = v ? 'none' : ''; say(); }), warn,
+        data.seasonal && h('div', { className: 'row2' }, 'Loadouts:', h('select', { 'aria-label': 'Loadouts', onchange: e => { which = e.target.value; say(); } }, [['all', 'All of them'], ['season', 'Seasonal (1 to 15)'], ['rest', 'The rest']].map(([v, t]) => h('option', { value: v }, t)))),
+        partBoxes(say), h('div', { className: 'row2' }, go, h('button', { className: 'btn', onclick: closeModal }, 'Cancel'), last && last.loadouts && h('button', { className: 'btn', 'data-undolast': '1', onclick: () => undo(last) }, 'Put loadouts back to ' + new Date(last.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))));
+      say();
+    }
+    const warn = h('p', { css: 'color:#ffcf8a;display:none' }, 'This changes items you picked yourself in the parts below. You can undo it afterwards.');
+    function undo(b) { data.loadouts = b.loadouts.map(clone); save(); gmDel('lo.beforeMatch'); closeModal(); status('Your loadouts are back to how they were.'); render(); }
+    async function run() {
+      if (running) return; running = true; const msg = h('p', { css: 'font-size:16px;color:#eceef2' }, 'Getting ready...'), slots = slotsOn(), ids = targets();
+      fill(body, msg, h('p', {}, 'Keep this open until it\'s done.'));
+      await fetchColors(colorKeys(ids.map(i => homeLook(data.loadouts[i])), slots), (d, n) => { msg.textContent = colorNote(d, n); }, () => !body.isConnected);
+      if (!body.isConnected) return;
+      const before = { at: Date.now(), loadouts: clone(data.loadouts) }, made = new Map(), was = usage(), u = {};
+      // Items being replaced don't count as used. Emotes keep their count: there it shows what you like.
+      for (const k in was) { const x = item(k); if (empty || !x || NO_COLOR.has(x.k)) u[k] = [...was[k]]; }
+      ids.sort((a, b) => score2(homeLook(data.loadouts[b])) - score2(homeLook(data.loadouts[a])) || a - b);
+      for (let j = 0; j < ids.length; j++) {
+        const i = ids[j], picks = suggestFor(data.loadouts[i], slots, empty, u); made.set(i, picks);
+        for (const id of new Set(Object.values(picks).map(p => p.id))) { const x = item(id); if (!NO_COLOR.has(x.k)) (u[id] = u[id] || []).push(i); }
+        if (j % 4 === 3) { msg.textContent = 'Matching ' + (j + 1) + ' of ' + ids.length + '...'; await new Promise(r => setTimeout(r)); if (!body.isConnected) return; }
+      }
+      let n = 0, items = 0; for (const [i, picks] of made) { const c = useSuggestions(data.loadouts[i], picks); if (c) n++; items += c; }
+      save(); if (n) try { put('lo.beforeMatch', before); } catch (e) { /* too big to keep past this screen */ }
+      render(); fill(body, h('p', { css: 'font-size:16px;color:#eceef2' }, n ? many(items, 'item', 'items') + ' placed in ' + many(n, 'loadout', 'loadouts') + '.' : 'Everything already had its best match.'), colorsFail && h('p', {}, 'The pictures\' colors couldn\'t be read here, so this went by set, series, theme and your ratings.'),
+        n > 0 && h('p', {}, 'Open any loadout and tap Suggest items to see why something was picked, or to swap it for another good match.'),
+        h('div', { className: 'row2' }, h('button', { className: 'btn main', onclick: () => { closeModal(); render(); } }, 'Done'), n > 0 && h('button', { className: 'btn', 'data-undo': '1', onclick: () => undo(before) }, 'Undo')));
+    }
+    const score2 = k => rating(k) || rating(k.split('|')[0]);
+    modal('small', h('h3', {}, 'Match items to skins'), body); setup();
+  }
+
   function pickModal(key, all7) {
     const s = SLOT[key], at = sel, here = () => data.loadouts[at], l = here(), u = usage(), outfit = item(homeId(l));   // here(): a sync can replace it while this is open
     let pq = '', hide = key === 'outfit', order = 'best', season = '';
@@ -1330,21 +1586,22 @@
     // Only what fits this car, unless you ask for everything.
     const carId = key === 'decal' ? l.items.body : key === 'suvdecal' ? l.items.suvbody : '', car = carId && item(carId), isBody = s.kinds[0] === 'body';
     const fit = car ? owns.filter(x => carsOf(x.i.toLowerCase()).includes(carId)) : isBody ? owns.filter(x => bodyFits(x.i.toLowerCase(), key)) : null;
-    let all = fit || owns;
+    let all = fit || owns; const look = key === 'outfit' ? '' : homeLook(l);
     function draw() {
       const qq = pq.toLowerCase();
       let list = all.filter(x => (!qq || (x.n + ' ' + x.s + ' ' + x.sr).toLowerCase().includes(qq)) && seasonMatch(x.i.toLowerCase(), season) && !(hide && (u[x.i.toLowerCase()] || []).some(i => i !== sel)));
       const setOf = outfit && outfit.s;
       const isNew = x => fresh.has(x.i.toLowerCase()) ? 1 : 0;
-      const pts = new Map(list.map(x => [x, score(x.i.toLowerCase())])), rt = x => pts.get(x);
+      const pts = new Map(list.map(x => [x, score(x.i.toLowerCase())])), rt = x => pts.get(x), fits = look && order === 'best' ? new Map(list.map(x => [x, matchOf(look, x.i.toLowerCase(), u)])) : null;
       if (order === 'newest') list.sort((a, b) => b.a.localeCompare(a.a));
       else if (order === 'name') list.sort((a, b) => a.n.localeCompare(b.n));
       else if (order === 'unrated') list = list.filter(x => !rating(x.i.toLowerCase())).sort((a, b) => b.a.localeCompare(a.a));
+      else if (fits) list.sort((a, b) => fits.get(b).pts - fits.get(a).pts || b.a.localeCompare(a.a));
       else list.sort((a, b) => ((setOf && b.s === setOf) - (setOf && a.s === setOf)) || (isNew(b) - isNew(a)) || (rt(b) - rt(a)) || b.a.localeCompare(a.a));
-      info.textContent = list.length + ' of ' + owns.length + ' owned.' + (car && all === fit ? fit.length ? ' These fit the ' + car.n + '.' : ' You don\'t own a decal for the ' + car.n + '.' : s.kinds[0] === 'decal' && !car ? ' Pick a car body first to see only the ones that fit.' : setOf && key !== 'outfit' && !isBody ? ' Items from the ' + setOf + ' set come first.' : '');
+      info.textContent = list.length + ' of ' + owns.length + ' owned.' + (car && all === fit ? fit.length ? ' These fit the ' + car.n + '.' : ' You don\'t own a decal for the ' + car.n + '.' : s.kinds[0] === 'decal' && !car ? ' Pick a car body first to see only the ones that fit.' : fits && !isBody ? ' Best matches for ' + outfit.n + ' first.' : '');
       fillGrid(grid, list, x => {
         const id = x.i.toLowerCase(), used = (u[id] || []).filter(i => i !== sel);
-        return skinTile(x, { cls: setOf && x.s === setOf && key !== 'outfit' ? 'match' : '', isNew: fresh.has(id), badge: used.length > 0 && 'in ' + used.length, sub: key === 'outfit' ? !used.length && id !== homeId(here()) && savedGear(id, here()) ? 'Has saved items' : '' : gearText(id),
+        return skinTile(x, { cls: setOf && x.s === setOf && key !== 'outfit' ? 'match' : '', isNew: fresh.has(id), badge: used.length > 0 && 'in ' + used.length, sub: key === 'outfit' ? !used.length && id !== homeId(here()) && savedGear(id, here()) ? 'Has saved items' : '' : [fits && fits.get(x).why, gearText(id)].filter(Boolean).join(' \u00b7 '),
           title: x.n + (x.s ? ' (' + x.s + ' set)' : '') + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => { const ks = keys(), old = key === 'outfit' && clone(here()); for (const z of ks) assignItem(here(), z, id, season); if (old && homeId(old) !== id) wearSaved(here(), at, old); const off = dropDecal(here(), key); if (off) status('The ' + off + ' decal is for another car, so it was taken off.'); if (key === 'outfit') { setOut(id, false); const more = !season && used.length && Object.keys(data.extra).find(k => k.split('|')[0] === id && isOwn(k) && !slotsWith(k).length); if (more) setLook(here(), more); }   // already used, but a variant still wants its own slot
           save(); closeModal(); render(); if (isGear(id) && groupsOf(id).length) styleStep(id, at, ks, () => pickModal(key, all7)); } });
       });
@@ -1365,6 +1622,7 @@
         drop),
       info, grid);
     draw();
+    if (look && !NO_COLOR.has(s.kinds[0])) { const need = [look, ...all.map(x => x.i.toLowerCase())]; if (needColors(need).length) fetchColors(need, null, () => !grid.isConnected).then(() => { const box = grid.isConnected && grid.closest('.box'); if (box && box.scrollTop < 60 && order === 'best') draw(); }); }   // better order once the colors are in, unless you're already browsing
     for (const x of strip ? strip.querySelectorAll('[aria-pressed=true]') : []) { const w = x.parentNode; w.scrollLeft = x.offsetLeft - w.offsetLeft - 60; }   // the style it wears now is in view
   }
 
