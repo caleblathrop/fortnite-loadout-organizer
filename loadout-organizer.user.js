@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      5.3
+// @version      5.4
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -146,7 +146,8 @@
   }
   // Gear (anything but outfits) can have several choices at once, like Style and Reactivity. A slot keeps them together: 'id|material:mat2&&id|parts:stage2'.
   const JOIN = '&&', isGear = id => { const it = item(id); return !!it && it.k !== 'outfit'; }, groupCache = new WeakMap();
-  function groupsOf(id) {
+  const groupsOf = id => { const a = listedGroups(id), b = colorsFor(id); return !b.length ? a : a.length ? [...a, ...b] : b; };
+  function listedGroups(id) {
     const it = item(id); if (!it || !it.v) return NONE;
     let all = groupCache.get(it);
     if (!all) groupCache.set(it, all = it.v.map(ch => ({ name: nice(ch.l || ch.c).replace(/^./, m => m.toUpperCase()), first: ch.d ? nice(ch.d) : 'Default', list: ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.l || ch.c), n: nice(o.n), img: o.sw || !o.im ? '' : /^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im, sw: o.sw ? o.im : '' })) })));
@@ -159,7 +160,7 @@
   const GG_KINDS = new Set(['guitar', 'bass', 'drum', 'mic', 'keytar', 'body']), GG_SEEN = 25906;
   const GG_STYLED = new Set('25325 24305 23898 23897 23899 23680 23681 23807 23808 23324 23266 22698 22700 22699 22594 22518 21922 21924 21923 21702 21703 21495 21562 21497 21040 21039 20340 20015 19599 19596 19601 19192 19193 18734 18731 18730 18728 17644 17643 17648 17645 17451 16250 16249 16262 15116 14646 12660 12659 12658 12076 11948 11507 11785 11784 11680 11496 11252 11250 11139 11147 11136 11129 11126 11133 11145 11141 23376 21199 15695 14856 12667'.split(' ').map(Number));
   let ggStyles = get('lo.ggStyles', null) || {}, ggBusy = null, ggAsk = null, ggNums = null, ggFail = 0, ggCat = null;   // id -> { n, at, v } with v null for none
-  function ggApply() { for (const id in ggStyles) { const it = catalog && catalog[id], s = ggStyles[id]; if (it && s && s.v && !it.v) it.v = s.v; } }
+  function ggApply() { for (const id in ggStyles) { const it = catalog && catalog[id], s = ggStyles[id]; if (it && s && s.v && !it.v) { it.v = s.v; groupCache.delete(it); styleCache.delete(it); } } }
   const ggWaiting = id => { const it = item(id), s = ggStyles[id]; return !!it && GG_KINDS.has(it.k) && !it.v && !(s && (s.v || s.n <= GG_SEEN || Date.now() - s.at < 14 * 864e5)); };
   // What one page says: how many styles, their pictures, and the name of number n.
   function ggRead(html, num, n) {
@@ -211,10 +212,31 @@
       ggBusy = null;
     })();
   }
+  // ---------- Car colors ----------
+  // The catalog doesn't list these. Bodies and many decals take a color from one grid, wheels, trails, boosts and sports car
+  // bodies come in the named paints. Shades are the ones on the Fortnite wiki. The grid's colors have no names in the game.
+  const PAINT = 'Black 2b2b2b 0a0a0a,Burnt Sienna 6b3a22 2b190f,Cobalt 0150d3 013b9f,Crimson cc0202 990000,Forest Green 018404 016201,Grey 909090 5f5f5f,Lime c3ea03 91af01,Orange d58202 9f6303,Pink f765e1 b94ca9,Purple 8f00da 6b01a3,Saffron e8cf01 b09d01,Sky Blue 00a9d4 007f9f,Titanium White fbfbfb bbbbbb,Gold f0c75e 9a7420'
+    .split(',').map(s => { const [, n, a, b] = s.match(/^(.*) (\w{6}) (\w{6})$/); return { t: n.replace(/ /g, ''), n, css: 'linear-gradient(160deg,#' + a + ',#' + b + ')' }; });
+  const GRID = [['Light', 'eaeaea White,97ff59 Lime,59ff59 Green,59ff9b Mint,59e4ff Cyan,5997ff Azure,5965ff Blue,9759ff Violet'], ['', 'd9d9d9 Pale Grey,85ff00 Lime,00ff00 Green,00ff66 Mint,00e1ff Cyan,0060ff Azure,0000ff Blue,6000ff Violet'],
+    ['Dark', 'c2c2c2 Light Grey,307600 Lime,007600 Green,007637 Mint,006176 Cyan,002d76 Azure,000076 Blue,2d0076 Violet'], ['Light', 'a8a8a8 Silver,dc59ff Purple,ff59c4 Pink,ff5989 Rose,ff5959 Red,ff8559 Orange,ffc059 Amber,ecff59 Yellow'],
+    ['', '868686 Grey,cc00ff Purple,ff00a3 Pink,ff0051 Rose,ff2100 Red,ff4900 Orange,ffa000 Amber,dfff00 Yellow'], ['Dark', '505050 Dark Grey,56006c Purple,6c0045 Pink,6c001d Rose,6c0000 Red,6c1900 Orange,6c4400 Amber,596600 Yellow'], ['', 'ffe700 Bright Yellow']]
+    .flatMap(([w, l]) => l.split(',').map((s, i) => { const t = s.slice(0, 6), n = s.slice(7); return { t, n: i && w ? w + ' ' + n : n, css: '#' + t }; }));
+  const colorCache = new WeakMap(), PAINTED = new Set(['wheel', 'trail', 'boost']);
+  function colorsFor(id) {
+    const it = item(id); if (!it || !(it.k === 'body' || it.k === 'decal' || PAINTED.has(it.k))) return NONE;
+    const suv = it.k === 'body' && inSuv(id), was = colorCache.get(it); if (was && was.suv === suv) return was.list;
+    const group = (name, c, first, list) => ({ name, first, col: c === 'Color' ? 'grid' : 'paint', list: list.map(x => ({ key: styleKey(id, c, x.t), c: name, n: x.n, img: '', css: x.css })) });
+    const list = [];
+    if (it.k === 'body' ? !/mystery machine/i.test(it.n) : it.k === 'decal') list.push(group(it.k === 'body' ? 'Body color' : 'Decal color', 'Color', 'Default', it.k === 'decal' ? GRID.slice(0, -1) : /battle bus/i.test(it.n) ? GRID.filter(x => !/Orange|Amber|Yellow/.test(x.n)) : GRID));
+    if (PAINTED.has(it.k) || it.k === 'body' && (!suv || /patty wagon|battle bus/i.test(it.n))) list.push(group('Painted style', 'Paint', 'None', /battle bus/i.test(it.n) ? PAINT.filter(x => x.t === 'TitaniumWhite') : PAINT));
+    colorCache.set(it, { suv, list }); return list;
+  }
+  // Special decals usually have fixed colors. For those the grid is there when you open the slot, but doesn't come up by itself.
+  const asksStyle = id => isGear(id) && (listedGroups(id).length > 0 || colorsFor(id).length > 0 && !(item(id).k === 'decal' && item(id).r !== 'common'));
   function styleById(id, key) {
     if (!isGear(id)) return stylesOf(id).find(x => x.key === key) || null;
     const want = String(key || '').split(JOIN), got = groupsOf(id).flatMap(g => g.list.filter(x => want.includes(x.key)));
-    return !got.length ? null : got.length === 1 ? got[0] : { key: got.map(x => x.key).join(JOIN), c: got.map(x => x.c).join(', '), n: got.map(x => x.n).join(', '), img: (got.find(x => x.img) || got[0]).img };
+    return !got.length ? null : got.length === 1 ? got[0] : { key: got.map(x => x.key).join(JOIN), c: got.map(x => x.c).join(', '), n: got.map(x => x.n).join(', '), img: (got.find(x => x.img) || got[0]).img, dots: got.filter(x => x.css).map(x => x.css) };
   }
   const score = id => { let n = rating(id); for (const x of stylesOf(id)) n = Math.max(n, rating(x.key)); return n; };
   // Season tags. A style can have its own tags; a style with none uses the skin's tags.
@@ -237,8 +259,9 @@
   function assignItem(l, key, id, season) {
     if (linked(l, key)) assignItem(l, TWIN[key], id, season);
     if (key === 'outfit' && l.items.outfit && (l.tags || []).length) { const had = tagsOf(l.items.outfit, l.styles && l.styles.outfit); if (had.length === l.tags.length && had.every(t => l.tags.includes(t))) l.tags = []; }
+    const kept = key !== 'outfit' && l.items[key] === id && l.styles && l.styles[key];
     l.items[key] = id; if (key === 'outfit' && l.styles) delete l.styles.was;
-    const b = bestStyle(id, season);
+    const b = kept || bestStyle(id, season);
     if (b) (l.styles || (l.styles = {}))[key] = b; else if (l.styles) delete l.styles[key];
     if (key === 'outfit' && !(l.tags || []).length && tagsOf(id, b).length) l.tags = [...tagsOf(id, b)];
   }
@@ -817,6 +840,11 @@
   .rcard h2{margin:18px 0 8px}.rcard .extra,.rcard .step{margin-top:14px}.keys{color:var(--dim)!important;font-size:12.5px;margin-top:14px}
   .parts{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:9px 14px;margin:10px 0 14px}.partsbox{margin:10px 0}.partsbox summary{cursor:pointer;font-weight:600}
   .stiles{display:flex;flex-wrap:wrap;gap:9px}.stiles.strip{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;overscroll-behavior-x:contain}.sgroup .stile{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch}.strip .stile{flex:none}.sgroup{margin:0 0 14px}.sgroup h2{margin-top:0}.sgroup .stile .sn{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.3}.sech{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:20px 0 10px}.sech h2{margin:0}.tile.sel{border-color:var(--gold)}
+  .colh{display:flex;align-items:center;gap:10px;margin:0 0 8px;min-height:40px}.colh h2{margin:0}.colh span{flex:1;color:var(--gold);font-weight:700;font-size:13.5px}
+  .sws{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;max-width:430px;padding:3px}.sw{aspect-ratio:1;min-width:0;padding:0;border-radius:9px;border:1px solid #fff3}.sw[aria-pressed=true]{outline:3px solid var(--gold);outline-offset:1px}
+  .pts{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:7px;max-width:640px}.pt{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;min-width:0;padding:0 0 5px;border-radius:10px;border:2px solid var(--line);background:var(--card);overflow:hidden;text-align:center}.pt i{display:block;height:36px}.pt span{display:block;padding:4px 3px 0;font-size:11.5px;line-height:1.25}.pt[aria-pressed=true]{border-color:var(--gold)}
+  .sws.strip,.pts.strip{display:flex;overflow-x:auto;max-width:none;padding:4px 3px 8px;overscroll-behavior-x:contain}.strip .sw{flex:none;width:42px}.strip .pt{flex:none;width:82px}
+  .dots{position:absolute;right:5px;bottom:5px;display:flex;gap:3px}.dots i{width:17px;height:17px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #0008}
   .stile{width:96px;border-radius:10px;background:var(--card);border:2px solid var(--line);text-align:left;overflow:hidden}.stile[aria-pressed=true]{border-color:var(--gold)}
   .stile span{display:block}.stile .sp{height:68px;background:var(--btn)}.stile .sp img{width:100%;height:100%;object-fit:contain}
   .stile .sn{padding:4px 7px 0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stile .sr{padding:0 7px 5px;font-size:11.5px;color:var(--gold)}
@@ -1166,7 +1194,7 @@
             h('button', { className: 'btn', onclick: () => moveModal(sel) }, 'Move or copy'),
             h('button', { className: 'btn', disabled: !Object.keys(l.items).length && !l.name, onclick: () => clearModal(sel) }, 'Clear')),
           edSwaps(l),
-          SECTIONS.map(([sec, list]) => [sec === 'Emotes' ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-emotes': '1', disabled: !list.some(([k]) => l.items[k]), title: 'Put these emotes in other loadouts too', onclick: () => emotesModal(sel) }, 'Copy to others')) : sec === 'Wraps' ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-wrapall': '1', onclick: () => pickModal('wrap1', true) }, 'One wrap for all 7')) : list[0][0] === 'suvbody' && Object.keys(TWIN).some(k => l.items[k] && l.items[k] !== l.items[TWIN[k]]) ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-same': '1', title: 'Wheels, trail and boost from the sports car', onclick: () => { for (const k in TWIN) if (l.items[k]) { l.items[TWIN[k]] = l.items[k]; setStyle(l, TWIN[k], l.styles && l.styles[k]); } save(); render(); } }, 'Same as sports car')) : h('h2', {}, sec), h('div', { className: 'tiles' }, list.map(([key]) => tile(l, key, u)))])),
+          SECTIONS.map(([sec, list]) => [sec === 'Emotes' ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-emotes': '1', disabled: !list.some(([k]) => l.items[k]), title: 'Put these emotes in other loadouts too', onclick: () => emotesModal(sel) }, 'Copy to others')) : sec === 'Wraps' ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-wrapall': '1', onclick: () => pickModal('wrap1', true) }, 'One wrap for all 7')) : list[0][0] === 'suvbody' && Object.keys(TWIN).some(k => l.items[k] && (l.items[k] !== l.items[TWIN[k]] || ((l.styles || {})[k] || '') !== ((l.styles || {})[TWIN[k]] || ''))) ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-same': '1', title: 'Wheels, trail and boost from the sports car', onclick: () => { for (const k in TWIN) if (l.items[k]) { l.items[TWIN[k]] = l.items[k]; setStyle(l, TWIN[k], l.styles && l.styles[k]); } save(); render(); } }, 'Same as sports car')) : h('h2', {}, sec), h('div', { className: 'tiles' }, list.map(([key]) => tile(l, key, u)))])),
         hero || shufCard || ''));
     ed.scrollTop = moved ? 0 : at;
   }
@@ -1197,9 +1225,9 @@
   const tint = x => 'linear-gradient(160deg,' + (RARITY[x && x.r] || '#4a5261') + ',#1a1c22)';
   // One cosmetic in a grid. o: { onclick, small, cls, title, badge, isNew, key, rate, disabled }
   function skinTile(x, o) {
-    const id = x && x.i.toLowerCase(), st = x && o.key && o.key !== id ? styleById(id, o.key) : null;
+    const id = x && x.i.toLowerCase(), st = x && o.key && o.key !== id ? styleById(id, o.key) : null, dots = st ? st.dots || (st.css ? [st.css] : NONE) : NONE;
     return h('button', { className: 'tile' + (o.cls ? ' ' + o.cls : ''), title: o.title || (x ? x.n : 'Empty'), disabled: o.disabled, onclick: o.onclick },
-      h('span', { className: 'pic', css: x ? 'background:' + tint(x) : '' }, img(st && st.img ? Object.assign({}, x, { img: st.img }) : x), o.isNew && h('span', { className: 'new' }, 'NEW'), o.badge && h('span', { className: 'badge' }, o.badge), x && o.rate !== false && starBadge(id, st && st.key)),
+      h('span', { className: 'pic', css: x ? 'background:' + tint(x) : '' }, img(st && st.img ? Object.assign({}, x, { img: st.img }) : x), o.isNew && h('span', { className: 'new' }, 'NEW'), o.badge && h('span', { className: 'badge' }, o.badge), x && o.rate !== false && starBadge(id, st && st.key), dots.length > 0 && h('span', { className: 'dots' }, dots.map(c => h('i', { css: 'background:' + c })))),
       h('span', { className: 'tl' }, o.small && h('small', {}, o.small), h('span', { className: 'nm' }, o.name || (x ? x.n : '')), o.sub && h('span', { className: 'sb' }, o.sub)));
   }
   // Long grids add tiles as you scroll, so opening one with hundreds of items is quick.
@@ -1229,7 +1257,7 @@
     return p;
   }
 
-  const gearText = id => { const g = id && isGear(id) ? groupsOf(id) : NONE; return g.length > 1 ? 'Has styles' : g.length ? g[0].list.length + 1 + ' styles' : ''; };
+  const gearText = id => { const g = id && isGear(id) ? listedGroups(id) : NONE; return g.length > 1 ? 'Has styles' : g.length ? g[0].list.length + 1 + ' styles' : ''; };
   function tile(l, key, u) {
     const s = SLOT[key], id = l.items[key], it = item(id);
     const st = id && l.styles && l.styles[key] ? styleById(id, l.styles[key]) : null;
@@ -1447,7 +1475,7 @@
   // ---------- Cars ----------
   // Fortnite doesn't publish which bodies are SUVs or which decals fit, so this goes by names.
   // A body you've put in an SUV / Truck slot anywhere counts as one from then on.
-  const SUV_NAME = /behemoth|cybertruck|\burus\b|cayenne|macan|\bjeep\b|wrangler|gladiator|cherokee|\bram\b|f-?[12]50|bronco|sierra|silverado|hummer|turtle van|mystery machine|battle bus|\bsuv\b|\btruck\b|defender|\bg[- ]?(class|wag[oe]n)\b|\bg ?63\b|escalade|tahoe|land cruiser|4runner|tacoma|tundra|hilux|range rover|rivian|warthog/i;
+  const SUV_NAME = /behemoth|cybertruck|\burus\b|cayenne|macan|\bjeep\b|wrangler|gladiator|cherokee|\bram\b|f-?[12]50|bronco|sierra|silverado|hummer|turtle van|hearse|pacifica|\bastro\b|patty wagon|recoil av|stampede|mystery machine|battle bus|\bsuv\b|\btruck\b|defender|\bg[- ]?(class|wag[oe]n)\b|\bg ?63\b|escalade|tahoe|land cruiser|4runner|tacoma|tundra|hilux|range rover|rivian|warthog/i;
   function inSuv(id) {
     if (data.loadouts.some(l => l.items.suvbody === id)) return true;
     const x = item(id); return !!x && (SUV_NAME.test(x.n) || /suv/i.test(x.i));
@@ -1524,7 +1552,7 @@
   }
 
   // Sets or clears (k = '') the style in one slot.
-  function setStyle(l, key, k) { if (k) (l.styles || (l.styles = {}))[key] = k; else if (l.styles) delete l.styles[key]; if (key === 'outfit' && l.styles) delete l.styles.was; }
+  function setStyle(l, key, k) { const t = TWIN[key], st = l.styles || {}; if (t && l.items[t] && l.items[t] === l.items[key] && (st[t] || '') === (st[key] || '')) setStyle(l, t, k); if (k) (l.styles || (l.styles = {}))[key] = k; else if (l.styles) delete l.styles[key]; if (key === 'outfit' && l.styles) delete l.styles.was; }
   // Pictures of every style of an item, a row for each choice it has. cur() is what's set now, on(k) saves a new one. Null if it has none.
   function styleRows(id, cur, on, strip) {
     const it = item(id), gear = isGear(id), groups = gear ? groupsOf(id).map(g => Object.assign({}, g, { list: g.list.filter(x => !data.noStyle[x.key]) })).filter(g => g.list.length) : stylesOf(id).length ? [{ name: 'Style', first: 'Default', list: stylesOf(id) }] : [];
@@ -1533,6 +1561,12 @@
       const mine = () => { const w = String(cur() || '').split(JOIN); return g.list.find(x => w.includes(x.key)) || null; };
       const pick = x => { const keep = gear ? groups.filter(o => o !== g).flatMap(o => o.list.filter(y => String(cur() || '').split(JOIN).includes(y.key))) : []; on(groups.flatMap(o => o.list).filter(y => y === x || keep.includes(y)).map(y => y.key).join(JOIN)); draw(); };
       const make = (x, n, pic) => { const k = x ? x.key : id, b = h('button', { className: 'stile', title: n, onclick: () => pick(x) }, h('span', { className: 'sp' }, pic ? h('img', { src: pic, alt: '', loading: 'lazy' }) : ''), h('span', { className: 'sn' }, n), h('span', { className: 'sr' }, rating(k) && (x || !gear) ? '\u2605' + starText(rating(k)) : x ? '\u00a0' : 'Default')); b.x = x; return b; };
+      if (g.col) {
+        const say = h('span', {}), clear = h('button', { className: 'btn', 'data-nocolor': '1', onclick: () => pick(null) }, g.first), grid = g.col === 'grid';
+        const sw = g.list.map(x => { const b = grid ? h('button', { className: 'sw', title: x.n, 'aria-label': x.n, css: 'background:' + x.css, onclick: () => pick(x) }) : h('button', { className: 'pt', title: x.n, onclick: () => pick(x) }, h('i', { css: 'background:' + x.css }), h('span', {}, x.n)); b.x = x; return b; });
+        box.append(h('div', { className: 'sgroup' }, h('div', { className: 'colh' }, h('h2', {}, g.name), say, clear), h('div', { className: (grid ? 'sws' : 'pts') + (strip ? ' strip' : ''), role: 'group', 'aria-label': g.name }, sw)));
+        return () => { const m = mine(); say.textContent = m ? m.n : g.first; clear.style.visibility = m ? '' : 'hidden'; for (const b of sw) b.setAttribute('aria-pressed', String(b.x === m)); };
+      }
       const list = [make(null, g.first === 'Default' || !gear ? it.n : g.first, it.img), ...g.list.map(x => make(x, x.n, x.sw || x.img))];
       box.append(h('div', { className: 'sgroup' }, groups.length > 1 && h('h2', {}, g.name), h('div', { className: 'stiles' + (strip ? ' strip' : ''), role: 'group', 'aria-label': g.name }, list)));
       return () => { const m = mine(); for (const b of list) b.setAttribute('aria-pressed', String(b.x === m)); };
@@ -1544,7 +1578,7 @@
   function styleStep(id, at, keys, back) {
     const one = groupsOf(id).length === 1, done = () => { closeModal(); render(); };
     const rows = styleRows(id, () => (data.loadouts[at].styles || {})[keys[0]], k => { const c = data.loadouts[at]; for (const z of keys) if (c.items[z] === id) setStyle(c, z, k); save(); render(); if (one) done(); });
-    modal('scroll', h('div', {}, h('h3', {}, 'Which style of ' + item(id).n + '?'), h('button', { className: 'btn', onclick: back }, 'Back'), h('button', { className: 'btn main', onclick: done }, 'Done')), rows);
+    modal('scroll', h('div', {}, h('h3', {}, (listedGroups(id).length ? 'Which style of ' : 'Which color for ') + item(id).n + '?'), h('button', { className: 'btn', onclick: back }, 'Back'), h('button', { className: 'btn main', onclick: done }, 'Done')), colorsFor(id).length > 0 && h('p', { 'data-step': id }, 'Pick one you have unlocked. Not every car item comes in every color.'), rows);
   }
 
   // A skin picked by hand gets its own items back in place of the ones in that slot, which stay saved with the skin they were on.
@@ -1683,7 +1717,7 @@
         const id = x.i.toLowerCase(), used = (u[id] || []).filter(i => i !== sel);
         return skinTile(x, { cls: setOf && x.s === setOf && key !== 'outfit' ? 'match' : '', isNew: fresh.has(id), badge: used.length > 0 && 'in ' + used.length, sub: key === 'outfit' ? !used.length && id !== homeId(here()) && savedGear(id, here()) ? 'Has saved items' : '' : [fits && fits.get(x).why, gearText(id)].filter(Boolean).join(' \u00b7 '),
           title: x.n + (x.s ? ' (' + x.s + ' set)' : '') + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => { const ks = keys(), old = key === 'outfit' && clone(here()); for (const z of ks) assignItem(here(), z, id, season); if (old && (homeId(old) !== id || wasOf(old))) wearSaved(here(), at, old); const off = dropDecal(here(), key); if (off) status('The ' + off + ' decal is for another car, so it was taken off.'); if (key === 'outfit') { setOut(id, false); const more = !season && used.length && Object.keys(data.extra).find(k => k.split('|')[0] === id && isOwn(k) && !slotsWith(k).length); if (more) setLook(here(), more); }   // already used, but a variant still wants its own slot
-          save(); closeModal(); render(); const ask = () => { if (here().items[key] === id && !(modalMount && modalMount.childNodes.length)) styleStep(id, at, ks, () => pickModal(key, all7)); }; if (isGear(id) && groupsOf(id).length) styleStep(id, at, ks, () => pickModal(key, all7)); else if (ggWaiting(id)) ggWork({ id, then: () => { if (groupsOf(id).length) { render(); ask(); } } }); } });
+          save(); closeModal(); render(); const ask = () => { if (here().items[key] === id && !(modalMount && modalMount.childNodes.length)) styleStep(id, at, ks, () => pickModal(key, all7)); }; if (asksStyle(id)) styleStep(id, at, ks, () => pickModal(key, all7)); if (ggWaiting(id)) ggWork({ id, then: () => { if (listedGroups(id).length) { render(); if (modalMount.querySelector('[data-step="' + id + '"]')) closeModal(); ask(); } } }); } });
       });
     }
     const now = l.items[key], strip = now && styleRows(now, () => (here().styles || {})[key], k => { const c = here(); for (const z of keys()) if (c.items[z] === now) setStyle(c, z, k); save(); render(); }, true);
@@ -1703,7 +1737,7 @@
       info, grid);
     draw();
     if (look && !NO_COLOR.has(s.kinds[0])) { const need = [look, ...all.map(x => x.i.toLowerCase())]; if (needColors(need).length) fetchColors(need, null, () => !grid.isConnected).then(() => { const box = grid.isConnected && grid.closest('.box'); if (box && box.scrollTop < 60 && order === 'best') draw(); }); }   // better order once the colors are in, unless you're already browsing
-    for (const x of strip ? strip.querySelectorAll('[aria-pressed=true]') : []) { const w = x.parentNode; w.scrollLeft = x.offsetLeft - w.offsetLeft - 60; }   // the style it wears now is in view
+    for (const x of strip ? strip.querySelectorAll('[aria-pressed=true]') : []) { const w = x.parentNode; if (w.scrollWidth > w.clientWidth) w.scrollLeft = x.offsetLeft - w.offsetLeft - 60; }   // the style it wears now is in view
   }
 
   // ---------- Saved loadouts ----------
