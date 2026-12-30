@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      5.1
+// @version      5.2
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -251,27 +251,46 @@
     let here = null;
     for (const k in snap) {
       if (k[0] !== 'l' || k[1] !== ':' || f[k] === snap[k]) continue;
-      const old = JSON.parse(snap[k]), look = homeLook(old); if (!look) continue;
+      const old = JSON.parse(snap[k]), look = homeLook(old), w = wasOf(old); if (!look) continue;
+      if (w && !data.loadouts.some(l => wasOf(l) && wears(l) === wears(old))) keepSwap(wears(old), look, gearOf(old, now), f);
       here = here || new Set(data.loadouts.map(homeLook));
       const id = look.split('|')[0]; if (here.has(look) || homeId(data.loadouts[+k.slice(2)]) === id) continue;
-      const g = gearOf(old, now);
+      const g = w && data.gear['^' + look] ? Object.assign(clone(data.gear['^' + look]), { at: now }) : gearOf(old, now);
       if (!hasGear(g) && !Object.keys(data.gear).some(x => x.split('|')[0] === id)) continue;   // nothing to keep, nothing to replace
       data.gear[look] = g; f['m:' + look] = gearText1(g);
     }
   }
+  // A swap and the regular skin it stands in for each have their own items. In data.gear, '~look' is what a swap wore
+  // last time, and '^look' is what the regular skin gets back when the swap goes out.
+  const gearSame = (a, b) => JSON.stringify([a.name || '', sortObj(a.items), sortObj(a.styles)]) === JSON.stringify([b.name || '', sortObj(b.items), sortObj(b.styles)]);
+  function keepSwap(v, home, g, f) {
+    const k = '~' + v, had = data.gear[k], reg = data.gear['^' + home];
+    if (reg && gearSame(reg, g)) { delete data.gear[k]; if (f) delete f['m:' + k]; }   // never changed, so it keeps following the regular skin
+    else if ((hasGear(g) || had) && !(had && gearSame(had, g))) { data.gear[k] = g; if (f) f['m:' + k] = gearText1(g); }
+    gearSeen = null;
+  }
+  // The items a planned swap brings along, or null to keep what's there.
+  function nextGear(l, p) {
+    const w = wasOf(l), look = w ? w.look : p.look, home = data.gear['^' + look]; if (sharedHome(l, look)) return null;
+    if (p.back) return w && home || null;
+    return data.gear['~' + p.to] || (p.to.split('|')[0] !== look.split('|')[0] && ownGear(p.to, l)) || (w && home) || null;
+  }
+  // The same regular look in two loadouts: there's no telling whose items are whose, so they stay put.
+  const sharedHome = (l, look) => data.loadouts.some(x => x !== l && homeLook(x) === look);
   // Everything known about what skins had: kept items, saved seasonal sets and moved out loadouts, and the last save. Newest first.
   let gearSeen = null;
   function gearIndex() {
     if (gearSeen && gearSeen.snap === snap && gearSeen.gear === data.gear && gearSeen.archive === data.archive) return gearSeen.map;
-    const map = new Map(), add = (look, g) => { if (!look) return; const id = look.split('|')[0]; if (!map.has(id)) map.set(id, []); map.get(id).push({ look, g }); };
-    for (const k in data.archive) for (const l of data.archive[k].loadouts || []) { const g = l && l.items && gearOf(l, data.archive[k].saved || 0); if (hasGear(g)) add(homeLook(l), g); }
-    for (const k in data.gear) add(k, data.gear[k]);
-    for (const k in snap) if (k[0] === 'l' && k[1] === ':') { const l = JSON.parse(snap[k]); add(homeLook(l), gearOf(l, Infinity)); }
+    const map = new Map(), add = (look, g, set) => { if (!look) return; const id = look.split('|')[0]; if (!map.has(id)) map.set(id, []); map.get(id).push({ look, g, set }); };
+    for (const k in data.archive) for (const l of data.archive[k].loadouts || []) { const g = l && l.items && gearOf(l, data.archive[k].saved || 0); if (hasGear(g)) add(homeLook(l), g, k); }
+    for (const k in data.gear) if (!/^[~^]/.test(k)) add(k, data.gear[k]);
+    for (const k in snap) if (k[0] === 'l' && k[1] === ':') { const l = JSON.parse(snap[k]); const st = wasOf(l) && data.gear['^' + homeLook(l)]; add(homeLook(l), st ? Object.assign({}, st, { at: Infinity }) : gearOf(l, Infinity)); }
     for (const list of map.values()) list.sort((a, b) => b.g.at - a.g.at);
     gearSeen = { snap, gear: data.gear, archive: data.archive, map }; return map;
   }
   // What a skin had last, or null if there's nothing, or if it has a loadout right now (other than self).
-  function savedGear(look, self) {
+  function savedGear(look, self) { const g = ownGear(look, self), s = data.gear['~' + look]; return g || (hasGear(s) && !data.loadouts.some(l => l !== self && homeLook(l) === look) ? s : null); }
+  function ownGear(look, self) {
     const id = look.split('|')[0], own = isOwn(look), list = gearIndex().get(id); if (!list) return null;
     if (data.loadouts.some(l => l !== self && homeId(l) === id && (own ? homeLook(l) === look : !isOwn(homeLook(l))))) return null;
     const x = list.find(y => own ? y.look === look : !isOwn(y.look)); return x && hasGear(x.g) ? x.g : null;
@@ -280,7 +299,7 @@
   function dress(l, look, over) {
     const g = savedGear(look || homeLook(l), l); if (!g || (!over && Object.keys(l.items).some(k => k !== 'outfit'))) return false;
     const st = l.styles || {}, top = {}; for (const k of ['outfit', 'was']) if (st[k]) top[k] = st[k];
-    l.items = Object.assign({ outfit: l.items.outfit }, g.items); l.styles = Object.assign(top, g.styles); l.name = g.name; return true;
+    l.items = Object.assign({ outfit: l.items.outfit }, g.items); l.styles = Object.assign(top, g.styles); l.name = g.name || ''; return true;
   }
   const gearUp = (l, look) => { if (!dress(l, look)) fillFromSet(l); };
   let afterSave = null, standing = null;   // standing: see swaps
@@ -977,7 +996,7 @@
     const outfits = catalog ? ownedOf(['outfit']) : [], used = new Set(data.loadouts.flatMap(l => [l.items.outfit, homeId(l)])), ph = phone();
     const unused = outfits.filter(o => !used.has(o.i.toLowerCase())).length, filled = data.loadouts.filter((l, i) => l.items.outfit || isShuffle(i)).length, off = busy || !outfits.length;
     const act = f => () => { menuOpen = false; renderTop(); f(); };
-    const menu = [['Get new items', getNew, busy, ph], ['Unused outfits', unusedModal, off, true], ['Match items to skins', matchAllModal, off, true], ['Auto-fill empty', autoFillModal, off, true], ['Shuffle loadout', shuffleModal, off, true], ['Update locker', lockerModal, busy, true], ['Backup', backupModal, busy, true]].filter(x => x[3]);
+    const menu = [['Get new items', getNew, busy, ph], ['Unused outfits', unusedModal, off, true], ['Saved loadouts', () => savedItems(), off, true], ['Match items to skins', matchAllModal, off, true], ['Auto-fill empty', autoFillModal, off, true], ['Shuffle loadout', shuffleModal, off, true], ['Update locker', lockerModal, busy, true], ['Backup', backupModal, busy, true]].filter(x => x[3]);
     const more = h('div', { className: 'more' },
       h('button', { className: ph ? 'tab' : 'btn', 'data-more': '1', 'aria-expanded': String(menuOpen), onclick: () => { menuOpen = !menuOpen; renderTop(); } }, ph && icon('more'), 'More'),
       menuOpen && [h('div', { className: 'shade', onclick: () => { menuOpen = false; renderTop(); } }), h('div', { className: 'menu', role: 'menu' }, menu.map(([t, f, dis]) => h('button', { role: 'menuitem', disabled: dis, onclick: act(f) }, t)))]);
@@ -1058,7 +1077,7 @@
   // Right (or the second phone screen): the selected loadout
   function renderEd() {
     const l = data.loadouts[sel], u = usage(), ed = shell.ed, oid = l.items.outfit, o = item(oid);
-    const sig = JSON.stringify([sel, l.tags, l.items, l.styles, Object.values(l.items).map(id => [(u[id] || []).length, ownedSet.has(id), score(id)]), useStyles(), !!catalog, data.seasonal && isSeasonal(sel), oid && rating(wears(l)), oid && swapText(wears(l)), isShuffle(sel), swapNote(l, sel)]);
+    const sig = JSON.stringify([sel, l.tags, l.items, l.styles, Object.values(l.items).map(id => [(u[id] || []).length, ownedSet.has(id), score(id)]), useStyles(), !!catalog, data.seasonal && isSeasonal(sel), oid && rating(wears(l)), oid && swapText(wears(l)), isShuffle(sel), swapNote(l, sel), Object.keys(data.gear).filter(k => /^[~^]/.test(k)).join()]);
     const nameBox = ed.querySelector('[data-f=name]');
     if (shell.sig.ed === sig && shell.sig.l === l) { if (nameBox && root.activeElement !== nameBox && nameBox.value !== l.name) nameBox.value = l.name; return; }
     const moved = shell.sig.sel !== sel, at = ed.scrollTop;
@@ -1097,10 +1116,11 @@
     if (!catalog || !l.items.outfit || sel < slotFrom()) return null;
     const w = wasOf(l), reg = homeLook(l), list = madeIt(reg) ? swapsOn(reg) : [], open = k => swapModal(k, () => { closeModal(); render(); });
     if (!w && !list.length) return null;
-    const line = (k, text) => h('div', { className: 'ver' }, lookPic(reg), h('span', { className: 'arr', 'aria-hidden': 'true' }, '\u2192'), lookPic(k), h('span', { className: 'st' }, h('b', {}, shortName(k)), h('small', {}, text), tagDots(k)), h('span', { className: 'vbtn' }, h('button', { className: 'btn', onclick: () => open(k) }, 'Edit')));
+    const line = (k, text, more) => [h('div', { className: 'ver' }, lookPic(reg), h('span', { className: 'arr', 'aria-hidden': 'true' }, '\u2192'), lookPic(k), h('span', { className: 'st' }, h('b', {}, shortName(k)), h('small', {}, text), tagDots(k)), h('span', { className: 'vbtn' }, h('button', { className: 'btn', onclick: () => open(k) }, 'Edit'))), more ];
+    const saved = allSaved(), see = (id, t) => { const x = saved.find(y => y.id === id); return x && h('div', { className: 'row2', css: 'margin:4px 0 12px' }, h('button', { className: 'btn', 'data-items': id, onclick: () => savedOne(x, null) }, t)); };
     return h('div', { className: 'edsw', 'data-edswaps': '1' }, h('h2', {}, 'Seasonal swap'),
-      w && line(wears(l), 'In now for ' + w.season + '. ' + shortName(reg) + ' comes back when you change season.'),
-      list.filter(x => !w || x.key !== wears(l)).map(x => line(x.key, 'Takes over from ' + shortName(reg) + ' in ' + x.seasons.join(' and '))));
+      w && line(wears(l), 'In now for ' + w.season + '. ' + shortName(reg) + ' comes back when you change season.', [h('p', { css: 'margin:4px 0 8px' }, 'Each keeps its own items, so what you change here stays with ' + shortName(wears(l)) + '.'), see('^' + reg, 'See ' + shortName(reg) + '\'s items')]),
+      list.filter(x => !w || x.key !== wears(l)).map(x => line(x.key, 'Takes over from ' + shortName(reg) + ' in ' + x.seasons.join(' and ') + (hasGear(data.gear['~' + x.key]) ? ', with its own items' : ''), see('~' + x.key, 'See ' + shortName(x.key) + '\'s items'))));
   }
 
   // Short messages float above everything, so a full-screen dialog can't hide them.
@@ -1340,7 +1360,7 @@
   const TWIN_OF = { suvwheels: 'wheels', suvtrail: 'trail', suvboost: 'boost' };
   // Suggestions for a loadout: slot -> { id, why, list }. With empty, slots that already have something are left alone.
   function suggestFor(l, slots, empty, u) {
-    const look = homeLook(l), out = {}; if (!look) return out;
+    const look = wears(l), out = {}; if (!look) return out;
     const has = k => out[k] ? out[k].id : l.items[k], taken = new Set(Object.entries(l.items).filter(([k]) => empty || !slots.includes(k)).map(([, v]) => v)), cache = {};
     for (const key of slots) {
       if (empty && l.items[key]) continue;
@@ -1496,7 +1516,7 @@
 
   // One loadout: see every suggestion, change any of them, then use them.
   function suggestModal(i) {
-    const l0 = data.loadouts[i], look = homeLook(l0), L = lookOf(look), body = h('div', {}), note = h('p', { 'data-colors': '1' }), go = h('button', { className: 'btn main', 'data-use': '1', onclick: use }), chosen = {}, off = new Set();
+    const l0 = data.loadouts[i], look = wears(l0), L = lookOf(look), body = h('div', {}), note = h('p', { 'data-colors': '1' }), go = h('button', { className: 'btn main', 'data-use': '1', onclick: use }), chosen = {}, off = new Set();
     let empty = slotsOn().some(k => !l0.items[k]), picks = {}, at = null;
     const wrapOf = k => /^wrap/.test(k) ? 'wrap1' : k;
     function plan() {
@@ -1556,12 +1576,12 @@
     async function run() {
       if (running) return; running = true; const msg = h('p', { css: 'font-size:16px;color:#eceef2' }, 'Getting ready...'), slots = slotsOn(), ids = targets();
       fill(body, msg, h('p', {}, 'Keep this open until it\'s done.'));
-      await fetchColors(colorKeys(ids.map(i => homeLook(data.loadouts[i])), slots), (d, n) => { msg.textContent = colorNote(d, n); }, () => !body.isConnected);
+      await fetchColors(colorKeys(ids.map(i => wears(data.loadouts[i])), slots), (d, n) => { msg.textContent = colorNote(d, n); }, () => !body.isConnected);
       if (!body.isConnected) return;
       const before = { at: Date.now(), loadouts: clone(data.loadouts) }, made = new Map(), was = usage(), u = {};
       // Items being replaced don't count as used. Emotes keep their count: there it shows what you like.
       for (const k in was) { const x = item(k); if (empty || !x || NO_COLOR.has(x.k)) u[k] = [...was[k]]; }
-      ids.sort((a, b) => score2(homeLook(data.loadouts[b])) - score2(homeLook(data.loadouts[a])) || a - b);
+      ids.sort((a, b) => score2(wears(data.loadouts[b])) - score2(wears(data.loadouts[a])) || a - b);
       for (let j = 0; j < ids.length; j++) {
         const i = ids[j], picks = suggestFor(data.loadouts[i], slots, empty, u); made.set(i, picks);
         for (const id of new Set(Object.values(picks).map(p => p.id))) { const x = item(id); if (!NO_COLOR.has(x.k)) (u[id] = u[id] || []).push(i); }
@@ -1578,7 +1598,7 @@
   }
 
   function pickModal(key, all7) {
-    const s = SLOT[key], at = sel, here = () => data.loadouts[at], l = here(), u = usage(), outfit = item(homeId(l));   // here(): a sync can replace it while this is open
+    const s = SLOT[key], at = sel, here = () => data.loadouts[at], l = here(), u = usage(), outfit = item(l.items.outfit);   // here(): a sync can replace it while this is open
     let pq = '', hide = key === 'outfit', order = 'best', season = '';
     const isWrap = s.sec === 'Wraps', keys = () => all7 ? SECTIONS.find(x => x[0] === 'Wraps')[1].map(x => x[0]) : [key]; all7 = isWrap && !!all7;
     const grid = h('div', { className: 'pick' }), info = h('p', {});
@@ -1586,7 +1606,7 @@
     // Only what fits this car, unless you ask for everything.
     const carId = key === 'decal' ? l.items.body : key === 'suvdecal' ? l.items.suvbody : '', car = carId && item(carId), isBody = s.kinds[0] === 'body';
     const fit = car ? owns.filter(x => carsOf(x.i.toLowerCase()).includes(carId)) : isBody ? owns.filter(x => bodyFits(x.i.toLowerCase(), key)) : null;
-    let all = fit || owns; const look = key === 'outfit' ? '' : homeLook(l);
+    let all = fit || owns; const look = key === 'outfit' ? '' : wears(l);
     function draw() {
       const qq = pq.toLowerCase();
       let list = all.filter(x => (!qq || (x.n + ' ' + x.s + ' ' + x.sr).toLowerCase().includes(qq)) && seasonMatch(x.i.toLowerCase(), season) && !(hide && (u[x.i.toLowerCase()] || []).some(i => i !== sel)));
@@ -1602,7 +1622,7 @@
       fillGrid(grid, list, x => {
         const id = x.i.toLowerCase(), used = (u[id] || []).filter(i => i !== sel);
         return skinTile(x, { cls: setOf && x.s === setOf && key !== 'outfit' ? 'match' : '', isNew: fresh.has(id), badge: used.length > 0 && 'in ' + used.length, sub: key === 'outfit' ? !used.length && id !== homeId(here()) && savedGear(id, here()) ? 'Has saved items' : '' : [fits && fits.get(x).why, gearText(id)].filter(Boolean).join(' \u00b7 '),
-          title: x.n + (x.s ? ' (' + x.s + ' set)' : '') + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => { const ks = keys(), old = key === 'outfit' && clone(here()); for (const z of ks) assignItem(here(), z, id, season); if (old && homeId(old) !== id) wearSaved(here(), at, old); const off = dropDecal(here(), key); if (off) status('The ' + off + ' decal is for another car, so it was taken off.'); if (key === 'outfit') { setOut(id, false); const more = !season && used.length && Object.keys(data.extra).find(k => k.split('|')[0] === id && isOwn(k) && !slotsWith(k).length); if (more) setLook(here(), more); }   // already used, but a variant still wants its own slot
+          title: x.n + (x.s ? ' (' + x.s + ' set)' : '') + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => { const ks = keys(), old = key === 'outfit' && clone(here()); for (const z of ks) assignItem(here(), z, id, season); if (old && (homeId(old) !== id || wasOf(old))) wearSaved(here(), at, old); const off = dropDecal(here(), key); if (off) status('The ' + off + ' decal is for another car, so it was taken off.'); if (key === 'outfit') { setOut(id, false); const more = !season && used.length && Object.keys(data.extra).find(k => k.split('|')[0] === id && isOwn(k) && !slotsWith(k).length); if (more) setLook(here(), more); }   // already used, but a variant still wants its own slot
           save(); closeModal(); render(); if (isGear(id) && groupsOf(id).length) styleStep(id, at, ks, () => pickModal(key, all7)); } });
       });
     }
@@ -1624,6 +1644,46 @@
     draw();
     if (look && !NO_COLOR.has(s.kinds[0])) { const need = [look, ...all.map(x => x.i.toLowerCase())]; if (needColors(need).length) fetchColors(need, null, () => !grid.isConnected).then(() => { const box = grid.isConnected && grid.closest('.box'); if (box && box.scrollTop < 60 && order === 'best') draw(); }); }   // better order once the colors are in, unless you're already browsing
     for (const x of strip ? strip.querySelectorAll('[aria-pressed=true]') : []) { const w = x.parentNode; w.scrollLeft = x.offsetLeft - w.offsetLeft - 60; }   // the style it wears now is in view
+  }
+
+  // ---------- Saved loadouts ----------
+  // Every saved set of items that isn't in use right now: [{ id, look, g, what, kind, del }], newest first.
+  function allSaved() {
+    const out = [], worn = new Set(), good = look => !!item(look.split('|')[0]);
+    data.loadouts.forEach((l, i) => { const w = wasOf(l); if (!w) return; worn.add(wears(l)); const g = data.gear['^' + w.look]; if (hasGear(g) && good(w.look) && !sharedHome(l, w.look)) out.push({ id: '^' + w.look, look: w.look, g, kind: 'swap', what: 'Comes back to #' + (i + 1) + ' after ' + w.season }); });
+    for (const k in data.gear) if (k[0] === '~') { const look = k.slice(1), g = data.gear[k]; if (worn.has(look) || !hasGear(g) || !good(look)) continue;
+      const r = regularOf(look), t = lookTags(look); out.push({ id: k, look, g, kind: 'swap', del: true, what: r ? (t.length ? t.join(' and ') + ' swap' : 'Swap') + ' for ' + regName(r) : 'Used to be a swap' }); }
+    for (const [id, list] of gearIndex()) {
+      if (!item(id)) continue; const any = list.find(y => !isOwn(y.look)), seen = new Set();
+      for (const y of [any, ...list.filter(z => isOwn(z.look))]) { if (!y || seen.has(y.look)) continue; seen.add(y.look); if (ownGear(y.look) !== y.g) continue;
+        out.push({ id: y.look, look: y.look, g: y.g, kind: y.set ? 'season' : 'out', del: !y.set, what: y.set ? 'From ' + y.set : 'Not in a loadout' }); }
+    }
+    return out.sort((a, b) => (b.g.at || 0) - (a.g.at || 0) || shortName(a.look).localeCompare(shortName(b.look)));
+  }
+  let savedQ = '', savedKind = '';
+  function savedItems(top) {
+    const all = allSaved(), grid = h('div', { className: 'pick' }), info = h('p', {}), kinds = [['', 'All of them'], ['swap', 'Swaps and who they replace'], ['season', 'Past seasons'], ['out', 'Not in a loadout']].filter(([v]) => !v || all.some(x => x.kind === v));
+    if (!kinds.some(x => x[0] === savedKind)) savedKind = '';
+    const text = x => [shortName(x.look), item(x.look.split('|')[0]).n, x.what, x.g.name, ...Object.values(x.g.items).map(id => (item(id) || {}).n)].join(' ').toLowerCase(), texts = new Map(all.map(x => [x, text(x)]));
+    const draw = () => {
+      const list = all.filter(x => (!savedKind || x.kind === savedKind) && savedQ.split(/\s+/).every(w => texts.get(x).includes(w)));
+      info.textContent = !all.length ? 'Nothing here yet. When a skin with items leaves your loadouts, or a seasonal swap comes in, its items are saved here by themselves. They go back on when the skin does.' : many(list.length, 'saved loadout', 'saved loadouts') + ' not in use right now. Items are saved by themselves, and go back on when the skin does.';
+      fillGrid(grid, list, x => { const L = lookOf(x.look), n = Object.keys(x.g.items).length; return skinTile(L.x, { key: x.look, name: x.g.name || shortName(x.look), small: many(n, 'item', 'items'), sub: x.what, rate: false, onclick: () => { const at = grid.closest('.box').scrollTop; savedOne(x, () => savedItems(at)); } }); });
+    };
+    modal('scroll', h('div', {}, h('h3', {}, 'Saved loadouts'), h('button', { className: 'btn x', 'aria-label': 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))), info,
+      all.length > 0 && h('div', { className: 'row2' }, h('input', { type: 'search', placeholder: 'Search skins and items', 'aria-label': 'Search saved loadouts', className: 'grow', value: savedQ, oninput: e => { savedQ = e.target.value.trim().toLowerCase(); draw(); } }),
+        kinds.length > 2 && h('select', { 'aria-label': 'Show', onchange: e => { savedKind = e.target.value; draw(); } }, kinds.map(([v, t]) => h('option', { value: v, selected: v === savedKind }, t)))), grid);
+    draw(); if (top) { const b = grid.closest('.box'); for (let i = 0; i < 40 && b.scrollHeight - b.clientHeight < top; i++) { const was = b.scrollHeight; b.scrollTop = b.scrollHeight; b.dispatchEvent(new Event('scroll')); if (b.scrollHeight === was) break; } b.scrollTop = top; }
+  }
+  // One of them, laid out like an open loadout. Tap an item to see it larger.
+  function savedOne(x, back) {
+    const L = lookOf(x.look), secs = SECTIONS.map(([sec, list]) => { const ks = list.map(y => y[0]).filter(k => x.g.items[k]); if (!ks.length) return null;
+      return [h('h2', {}, sec), h('div', { className: 'pick' }, ks.map(k => { const id = x.g.items[k], it = item(id), st = it && x.g.styles && x.g.styles[k] && styleById(id, x.g.styles[k]);
+        return skinTile(it || null, { key: st && st.key, small: slotName(k), name: it ? it.n + (st ? ' (' + st.n + ')' : '') : 'No longer in the catalog', cls: it && ownedSet.has(id) ? '' : 'gone', rate: false, onclick: () => { if (it) viewer(st && st.img ? st.img : it.img, it.n); } }); }))]; });
+    const del = () => { const g = data.gear[x.id]; delete data.gear[x.id]; gearSeen = null; save(); if (back) back(); else { closeModal(); render(); } status('The saved items for ' + shortName(x.look) + ' are gone.', false, ['Undo', () => { data.gear[x.id] = g; gearSeen = null; save(); if (back) back(); }]); };
+    modal('scroll', h('div', {}, h('h3', {}, x.g.name || shortName(x.look)), back ? h('button', { className: 'btn', onclick: back }, 'Back') : h('button', { className: 'btn main', onclick: () => { closeModal(); render(); } }, 'Done')),
+      h('div', { className: 'vhead' }, lookPic(x.look), h('div', {}, h('b', {}, shortName(x.look)), h('p', {}, x.what + ' \u00b7 ' + many(Object.keys(x.g.items).length, 'item', 'items')))),
+      (x.kind !== 'swap' || x.del) && h('div', { className: 'row2' }, x.kind !== 'swap' && ownedSet.has(L.id) && h('button', { className: 'btn main', 'data-place': '1', onclick: () => placeModal(x.look, () => savedOne(x, back)) }, 'Put it in a loadout'), x.del && h('button', { className: 'btn', 'data-forget': '1', onclick: del }, 'Delete these items')), secs);
   }
 
   function unusedModal() {
@@ -1921,7 +1981,7 @@
         target === setKey(cur) ? h('p', {}, target + ' is already in slots 1 to 15.') : h('div', {}, opts.map(([v, t]) => h('label', { className: 'ck', css: 'padding:6px 0' }, h('input', { type: 'radio', name: 'from', checked: v === from, onchange: () => { from = v; } }), t))),
         h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: skip, onchange: e => { skip = e.target.checked; } }), 'When filling, skip skins that are already in slots 16 to 200'),
         h('div', { className: 'row2', css: 'margin-top:12px' }, h('button', { className: 'btn main', disabled: target === setKey(cur), onclick: () => {
-          const old = setKey(cur), was = data.loadouts.map(wears); switchSeason(season, year, from, skip); sel = 0; render(); const diff = data.loadouts.map((l, i) => ({ i, from: was[i], to: wears(l) })).filter(x => x.i >= SEASONAL && x.from !== x.to && x.from && x.to);
+          const old = setKey(cur), was = clone(data.loadouts); switchSeason(season, year, from, skip); sel = 0; render(); const diff = data.loadouts.map((l, i) => ({ i, from: wears(was[i]), to: wears(l), gear: otherItems(l, gearOf(was[i])) })).filter(x => x.i >= SEASONAL && x.from !== x.to && x.from && x.to);
           seasonalModal(diff.length > 0 && h('div', { className: 'note', css: 'margin:0 0 12px', 'data-diff': '1' }, h('b', {}, many(diff.length, 'other loadout', 'other loadouts') + ' swapped. Make the same changes in Fortnite:'), h('ul', { className: 'vlist' }, diff.map(planLine))));
           status(old + ' is saved, and ' + target + ' is in slots 1 to 15.' + (diff.length ? ' ' + many(diff.length, 'other loadout', 'other loadouts') + ' swapped.' : ''));
         } }, 'Save ' + setKey(cur) + ' and switch'), h('button', { className: 'btn', onclick: closeModal }, 'Cancel')));
@@ -2110,7 +2170,10 @@
   }
   function applyVersions(plan) {
     for (const p of plan) {
-      const l = data.loadouts[p.i], id = p.to.split('|')[0], st = l.styles || (l.styles = {});
+      const l = data.loadouts[p.i], id = p.to.split('|')[0], w = wasOf(l), now = gearOf(l, Date.now()), next = clone(nextGear(l, p));
+      if (!sharedHome(l, homeLook(l))) { if (w) keepSwap(wears(l), w.look, now); else data.gear['^' + p.look] = clone(now); gearSeen = null; }
+      if (next) { l.items = Object.assign({}, next.items); l.styles = Object.assign({}, next.styles); l.name = next.name || ''; }
+      const st = l.styles || (l.styles = {});
       l.items.outfit = id; if (p.to !== id) st.outfit = p.to; else delete st.outfit;
       if (p.back) delete st.was; else st.was = seasonOn() + '>' + p.look + '>' + p.to;
     }
@@ -2144,7 +2207,7 @@
     const where = v => { const r = v.regular, i = slotOf(r), n = regName(r), other = r.look ? slotOf({ id: r.id }) : -1, dupe = data.seasonal ? data.loadouts.findIndex((l, j) => j < SEASONAL && wears(l) === v.key) : -1;
       return 'Replaces ' + n + (!hasHome(r) && (i >= 0 || other < 0) ? (i >= 0 || data.ranks[CUT] ? ', which didn\'t make your ' + regularSlots() + '. So this competes for slots 1 to 15' : ', which has no slot. So this competes for slots 1 to 15') : i >= 0 ? ' in slot #' + (i + 1) : other >= 0 ? ', but slot #' + (other + 1) + ' has ' + shortName(homeLook(data.loadouts[other])) + (homeLook(data.loadouts[other]) === r.id ? ' in its default style' : '') : ', which made your list but isn\'t in a slot yet') + (i >= 0 && dupe >= 0 ? '. Also in slot #' + (dupe + 1) + ', which you can free up' : ''); };
     modal('scroll', h('div', {}, h('h3', {}, 'Swaps'), h('button', { className: 'btn', onclick: pickVersion }, 'Add a swap'), h('button', { className: 'btn x', 'aria-label': 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))),
-      h('p', {}, 'A swap takes over a regular skin\'s slot while its season is on, then changes back. If that regular skin didn\'t make your ' + regularSlots() + ', the swap competes for slots 1 to 15 instead. Without a Christmas swap, a skin gets its Winter one at Christmas.'),
+      h('p', {}, 'A swap takes over a regular skin\'s slot while its season is on, then changes back. If that regular skin didn\'t make your ' + regularSlots() + ', the swap competes for slots 1 to 15 instead. Without a Christmas swap, a skin gets its Winter one at Christmas. Each version keeps its own items.'),
       note, plan.length > 0 && h('div', { className: 'note', css: 'margin:0 0 12px' }, h('b', {}, many(plan.length, 'slot', 'slots') + ' to change for ' + season),
         h('ul', { className: 'vlist' }, plan.map(planLine)), h('button', { className: 'btn main', onclick: () => { const lines = plan.map(planLine), before = clone(data.loadouts); applyVersions(plan); save(); render();
           versionsModal(h('div', { className: 'note', css: 'margin:0 0 12px' }, h('b', {}, 'Done. Make the same changes in Fortnite:'), h('ul', { className: 'vlist' }, lines), h('button', { className: 'btn', onclick: () => { data.loadouts = before; save(); render(); versionsModal(); } }, 'Undo'))); } }, 'Change ' + (plan.length === 1 ? 'it' : 'them'))),
@@ -2153,7 +2216,8 @@
       list.length ? list.map(v => row(v, where(v), edit(v))) : h('p', {}, 'None yet. Give a style its own season in Rate skins and it shows up here, or tap Add a swap for two separate skins.'),
       off.length > 0 && h('details', {}, h('summary', {}, 'Not swapping \u00b7 ' + off.length), off.map(k => h('div', { className: 'ver' }, lookPic(k), h('span', { className: 'st' }, h('b', {}, shortName(k)), tagDots(k)), h('span', { className: 'vbtn' }, h('button', { className: 'btn', onclick: () => set(k) }, 'Reset'))))));
   }
-  const planLine = p => h('li', {}, '#' + (p.i + 1) + ' ' + shortName(p.from) + ' \u2192 ' + shortName(p.to));
+  const otherItems = (l, g) => !!g && JSON.stringify([sortObj(strip(l.items)), sortObj(strip(l.styles))]) !== JSON.stringify([sortObj(g.items), sortObj(g.styles)]);
+  const planLine = p => h('li', {}, '#' + (p.i + 1) + ' ' + shortName(p.from) + ' \u2192 ' + shortName(p.to) + ((p.gear === undefined ? otherItems(data.loadouts[p.i], nextGear(data.loadouts[p.i], p)) : p.gear) ? ', with its own items' : ''));
   // One look's swaps: what it replaces, and what replaces it.
   function swapModal(key, back) {
     const L = lookOf(key), name = shortName(key), again = () => swapModal(key, back), list = data.seasons[key] || (data.seasons[key] = []), reg = regularOf(key), tags = lookTags(key);
@@ -2525,6 +2589,7 @@
     }
     function restyle({ i, k }) {
       const l = data.loadouts[i], w = wasOf(l), st = l.styles || (l.styles = {});
+      if (w && data.gear['^' + w.look]) data.gear['^' + k] = clone(data.gear['^' + w.look]);
       if (w) st.was = w.season + '>' + k + '>' + wears(l); else if (k.includes('|')) st.outfit = k; else delete st.outfit;
     }
     function draw() {
