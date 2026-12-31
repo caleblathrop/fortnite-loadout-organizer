@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      5.6
+// @version      5.7
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -478,12 +478,13 @@
   }
   async function loadCatalog(force) {
     const c = get('lo.catalog', null);
-    if (!force && c && c.v === 5 && Date.now() - c.ts < CATALOG_DAYS * 864e5 && c.items) { catalog = c.items; return; }
+    if (!force && c && c.v === 6 && Date.now() - c.ts < CATALOG_DAYS * 864e5 && c.items) { catalog = c.items; return; }
     // If the catalog site is down, the saved copy still works.
     try { await fetchCatalog(); } catch (e) { if (force || !(c && c.v >= 2 && c.items)) throw e; catalog = c.items; }
   }
   async function fetchCatalog() {
-    const out = {};
+    const out = {}, was = (get('lo.catalog', null) || {}).items || {};   // was: if one of the smaller lists can't be read, its part of the saved copy stays
+    const keepOld = test => { for (const k in was) if (!out[k] && test(was[k])) out[k] = was[k]; };
     for (const ep of ['br', 'cars', 'instruments']) {
       status('Loading the cosmetics catalog (' + ep + ')...');
       const j = await gmJSON(API + ep + '?language=en');
@@ -513,6 +514,17 @@
         }
       }
     }
+    // Jam Tracks are songs you can also use as lobby music. They have a list of their own, with other fields.
+    let songs = 0;
+    try {
+      status('Loading the cosmetics catalog (songs)...');
+      const j = await gmJSON(API + 'tracks?language=en');
+      for (const t of (j && j.data) || []) {
+        if (!t || !t.id || out[String(t.id).toLowerCase()]) continue;
+        out[String(t.id).toLowerCase()] = { i: String(t.id), n: String(t.title || t.id).trim(), k: 'music', j: 1, by: String(t.artist || '').trim(), r: 'rare', sr: '', s: '', img: t.albumArt || '', a: t.added || '', h: NONE }; songs++;
+      }
+    } catch (e) { /* no songs this time */ }
+    if (!songs) keepOld(x => x.j);
     // Banner icons have their own list. Most share the name 'Banner Icon', so the game's internal name tells them apart. If it can't be read, the rest still works and it tries again next time.
     let banners = 0;
     try {
@@ -524,8 +536,9 @@
         out[b.id.toLowerCase()] = { i: b.id, n: own || b.id, k: 'banner', r: 'common', sr: val(b.series), s: val(b.set), img: im.icon || im.smallIcon || '', a: '' }; banners++;
       }
     } catch (e) { /* no banners this time */ }
+    if (!banners) keepOld(x => x.k === 'banner');
     catalog = out;
-    try { put('lo.catalog', { v: 5, ts: banners ? Date.now() : 1, items: out }); } catch (e) { /* too large to cache, keep in memory */ }
+    try { put('lo.catalog', { v: 6, ts: banners && songs ? Date.now() : 1, items: out }); } catch (e) { /* too large to cache, keep in memory */ }
   }
   async function fnggMap() {
     const r = await fetch('/api/items.json', { credentials: 'include', cache: 'no-cache' });
@@ -567,16 +580,16 @@
     if (!catalog) await loadCatalog(false);
     const map = await fnggMap();
     // Something brand new that the saved catalog has not heard of yet: reload it once.
-    if (nums.some(n => map[n] && !catalog[map[n]] && /^(cid_|character_|bid_|backpack_|pickaxe_|glider_|eid_|wrap_|carbody_|carskin_|sparks_|banner|brs)/.test(map[n]))) {
+    if (nums.some(n => map[n] && !catalog[map[n]] && /^(cid_|character_|bid_|backpack_|pickaxe_|glider_|eid_|wrap_|carbody_|carskin_|sparks_|sid_|banner|brs)/.test(map[n]))) {
       try { await loadCatalog(true); } catch (e) { /* keep the saved one */ }
     }
     const ids = new Set(); let unmatched = 0;
     for (const n of nums) { const id = map[n]; if (id && catalog[id]) ids.add(id); else unmatched++; }
     const prev = owned && owned.ids && owned.ids.length ? new Set(owned.ids) : null;
-    // bn: banner icons are in this list. The first time they are, the ones you've had all along aren't new.
-    const bn = Object.values(catalog).some(x => x.k === 'banner'), had = owned && owned.bn;
-    const added = prev ? [...ids].filter(id => !prev.has(id) && (had || catalog[id].k !== 'banner')) : [];
-    owned = { ids: [...ids], updated: new Date().toISOString(), total: nums.length, unmatched, sig, bn };
+    // bn: banner icons are in this list, sg: Jam Tracks are. The first time they are, the ones you've had all along aren't new.
+    const all = Object.values(catalog), bn = all.some(x => x.k === 'banner'), sg = all.some(x => x.j), had = owned || {};
+    const added = prev ? [...ids].filter(id => !prev.has(id) && (had.bn || catalog[id].k !== 'banner') && (had.sg || !catalog[id].j)) : [];
+    owned = { ids: [...ids], updated: new Date().toISOString(), total: nums.length, unmatched, sig, bn, sg };
     put('lo.owned', owned);
     if (added.length) put('lo.new', [...new Set([...get('lo.new', []), ...added])]);
     owned.added = added;
@@ -615,7 +628,7 @@
     if (!nums) return false;
     const sig = 'saved:' + nums.length + ':' + hash(nums.join(','));
     const again = owned && owned.sig === sig;
-    if (again && owned.bn) return false;
+    if (again && owned.bn && owned.sg) return false;
     busy = true; if (open) render();
     try {
       await loadCatalog(false);
@@ -668,7 +681,7 @@
     }));
   }
   const payload = () => JSON.stringify({ app: 'fortnite-loadout-organizer', v: 1, updated: new Date().toISOString(), f: flat(), mt: data.mt,
-    owned: owned && owned.ids ? { ids: owned.ids, updated: owned.updated, total: owned.total, unmatched: owned.unmatched, sig: owned.sig, bn: owned.bn } : null });
+    owned: owned && owned.ids ? { ids: owned.ids, updated: owned.updated, total: owned.total, unmatched: owned.unmatched, sig: owned.sig, bn: owned.bn, sg: owned.sg } : null });
   async function findGist() {
     for (let page = 1; page <= 10; page++) {
       const list = await gh('GET', '/gists?per_page=100&page=' + page);
@@ -716,7 +729,7 @@
       }
       const ro = remote && remote.owned;
       if (ro && Array.isArray(ro.ids) && (!owned || !owned.updated || ro.updated > owned.updated)) {
-        owned = { ids: ro.ids.map(String), updated: ro.updated, total: ro.total, unmatched: ro.unmatched, sig: ro.sig, bn: ro.bn };
+        owned = { ids: ro.ids.map(String), updated: ro.updated, total: ro.total, unmatched: ro.unmatched, sig: ro.sig, bn: ro.bn, sg: ro.sg };
         gmSet('lo.owned', JSON.stringify(owned)); ownedSet = new Set(owned.ids); changed = true;
         if (!catalog) { try { await loadCatalog(false); } catch (e) { /* the app shows its own catalog error */ } }
       } else if (owned && owned.updated && (!ro || owned.updated > ro.updated)) needPush = true;
@@ -1399,7 +1412,7 @@
     if (facts && facts.of === catalog) return facts;
     const words = new Map(), themes = new Map(), info = new Map(); let n = 0;
     for (const k in catalog) {
-      const x = catalog[k]; if (x.k === 'banner') continue; n++;
+      const x = catalog[k]; if (x.k === 'banner' || x.j) continue; n++;
       const w = [...new Set(wordsOf(x))], h = x.h || themesIn(x.n + ' ' + x.s); info.set(k, { w, h });
       for (const y of w) words.set(y, (words.get(y) || 0) + 1);
       for (const y of h) themes.set(y, (themes.get(y) || 0) + 1);
@@ -1475,7 +1488,7 @@
   const PLAIN_SERIES = /icon|gaming|creator|legends/i, NO_COLOR = new Set(['emote', 'emoji', 'spray', 'toy', 'music', 'loadingscreen', 'banner']);
   // How well an item goes with a skin's look. u: usage(). Returns { pts, why }.
   function matchOf(look, id, u) {
-    const f = matchFacts(), oid = look.split('|')[0], o = item(oid), x = item(id), a = f.info.get(oid), b = f.info.get(id); if (!o || !x || !a || !b) return { pts: 0, why: '' };
+    const f = matchFacts(), oid = look.split('|')[0], o = item(oid), x = item(id), a = f.info.get(oid), b = f.info.get(id); if (x && x.j) { const r = score(id); return { pts: r ? (r - 5) * .045 : 0, why: r >= 9 ? 'You rate it highly' : '' }; } if (!o || !x || !a || !b) return { pts: 0, why: '' };
     let pts = 0, why = '', best = .16; const add = (n, t) => { pts += n; if (t && n > best) { best = n; why = t; } };
     if (o.s && x.s === o.s) add(1.4, 'Same set');
     else { const w = a.w.find(y => (f.words.get(y) || 0) <= 14 && b.w.includes(y)); if (w) add(.75, 'Goes with ' + w[0].toUpperCase() + w.slice(1)); }
@@ -1763,7 +1776,7 @@
 
   function pickModal(key, all7) {
     const s = SLOT[key], at = sel, here = () => data.loadouts[at], l = here(), u = usage(), outfit = item(l.items.outfit);   // here(): a sync can replace it while this is open
-    let pq = '', hide = key === 'outfit', order = 'best', season = '';
+    let pq = '', hide = key === 'outfit', order = 'best', season = '', songs = '';
     const isWrap = s.sec === 'Wraps', keys = () => all7 ? SECTIONS.find(x => x[0] === 'Wraps')[1].map(x => x[0]) : [key]; all7 = isWrap && !!all7;
     const grid = h('div', { className: 'pick' }), info = h('p', {});
     const owns = ownedOf(s.kinds), fresh = new Set(newIds());
@@ -1773,7 +1786,7 @@
     let all = fit || owns; const look = key === 'outfit' ? '' : wears(l);
     function draw() {
       const qq = pq.toLowerCase();
-      let list = all.filter(x => (!qq || (x.n + ' ' + x.s + ' ' + x.sr).toLowerCase().includes(qq)) && seasonMatch(x.i.toLowerCase(), season) && !(hide && (u[x.i.toLowerCase()] || []).some(i => i !== sel)));
+      let list = all.filter(x => (!qq || (x.n + ' ' + x.s + ' ' + x.sr + ' ' + (x.by || '')).toLowerCase().includes(qq)) && (!songs || (songs === 'jam') === !!x.j) && seasonMatch(x.i.toLowerCase(), season) && !(hide && (u[x.i.toLowerCase()] || []).some(i => i !== sel)));
       const setOf = outfit && outfit.s;
       const isNew = x => fresh.has(x.i.toLowerCase()) ? 1 : 0;
       const pts = new Map(list.map(x => [x, score(x.i.toLowerCase())])), rt = x => pts.get(x), fits = look && order === 'best' ? new Map(list.map(x => [x, matchOf(look, x.i.toLowerCase(), u)])) : null;
@@ -1785,7 +1798,7 @@
       info.textContent = list.length + ' of ' + owns.length + ' owned.' + (car && all === fit ? fit.length ? ' These fit the ' + car.n + '.' : ' You don\'t own a decal for the ' + car.n + '.' : s.kinds[0] === 'decal' && !car ? ' Pick a car body first to see only the ones that fit.' : fits && !isBody ? ' Best matches for ' + outfit.n + ' first.' : '');
       fillGrid(grid, list, x => {
         const id = x.i.toLowerCase(), used = (u[id] || []).filter(i => i !== sel);
-        return skinTile(x, { cls: setOf && x.s === setOf && key !== 'outfit' ? 'match' : '', isNew: fresh.has(id), badge: used.length > 0 && 'in ' + used.length, sub: key === 'outfit' ? !used.length && id !== homeId(here()) && savedGear(id, here()) ? 'Has saved items' : '' : [fits && fits.get(x).why, gearText(id)].filter(Boolean).join(' \u00b7 '),
+        return skinTile(x, { cls: setOf && x.s === setOf && key !== 'outfit' ? 'match' : '', isNew: fresh.has(id), badge: used.length > 0 && 'in ' + used.length, sub: key === 'outfit' ? !used.length && id !== homeId(here()) && savedGear(id, here()) ? 'Has saved items' : '' : [x.by, fits && fits.get(x).why, gearText(id)].filter(Boolean).join(' \u00b7 '),
           title: x.n + (x.s ? ' (' + x.s + ' set)' : '') + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => { const ks = keys(), old = key === 'outfit' && clone(here()); for (const z of ks) assignItem(here(), z, id, season); if (old && (homeId(old) !== id || wasOf(old))) wearSaved(here(), at, old); const off = dropDecal(here(), key); if (off) status('The ' + off + ' decal is for another car, so it was taken off.'); if (key === 'outfit') { setOut(id, false); const more = !season && used.length && Object.keys(data.extra).find(k => k.split('|')[0] === id && isOwn(k) && !slotsWith(k).length); if (more) setLook(here(), more); }   // already used, but a variant still wants its own slot
           save(); closeModal(); render(); const ask = () => { if (here().items[key] === id && !(modalMount && modalMount.childNodes.length)) styleStep(id, at, ks, () => pickModal(key, all7)); }; if (asksStyle(id)) styleStep(id, at, ks, () => pickModal(key, all7)); if (ggWaiting(id)) ggWork({ id, then: () => { if (listedGroups(id).length) { render(); if (modalMount.querySelector('[data-step="' + id + '"]')) closeModal(); ask(); } } }); } });
       });
@@ -1797,9 +1810,10 @@
     modal('', title, strip && [h('p', { css: 'margin:0 0 6px' }, 'Style for ' + item(now).n), strip],
       isWrap && h('label', { className: 'ck', css: 'margin-bottom:8px' }, h('input', { type: 'checkbox', checked: all7, 'data-all7': '1', onchange: e => { all7 = e.target.checked; say(); } }), 'Put it on all 7 wrap slots'),
       h('div', { className: 'row2' },
-        h('input', { type: 'search', placeholder: 'Search by name, set or series', 'aria-label': 'Search', className: 'grow', oninput: e => { pq = e.target.value; draw(); } }),
+        h('input', { type: 'search', placeholder: key === 'music' ? 'Search by song or artist' : 'Search by name, set or series', 'aria-label': 'Search', className: 'grow', oninput: e => { pq = e.target.value; draw(); } }),
         h('select', { 'aria-label': 'Sort', onchange: e => { order = e.target.value; draw(); } },
           [['best', 'Best match, then rating'], ['newest', 'Newest'], ['name', 'A to Z'], ['unrated', 'Not rated yet']].map(([v, t]) => h('option', { value: v }, t))),
+        owns.some(x => x.j) && owns.some(x => !x.j) && h('select', { 'aria-label': 'Kind of music', onchange: e => { songs = e.target.value; draw(); } }, [['', 'All music'], ['pack', 'Lobby music'], ['jam', 'Jam Tracks']].map(([v, t]) => h('option', { value: v }, t))),
         seasonSelect(season, v => { season = v; draw(); }),
         h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: hide, onchange: e => { hide = e.target.checked; draw(); } }), 'Hide used ones'),
         fit && fit.length < owns.length && h('label', { className: 'ck' }, h('input', { type: 'checkbox', 'data-every': '1', onchange: e => { all = e.target.checked ? owns : fit; draw(); } }), isBody ? 'Show every body' : 'Show every decal'),
@@ -3314,7 +3328,7 @@
   function lockerModal() {
     const ta = h('textarea', { placeholder: 'https://fortnite.gg/my-locker?items=...', 'aria-label': 'Locker link', css: 'height:110px' });
     const o = owned;
-    const kinds = catalog ? [['Outfits', ['outfit']], ['Back blings', ['backpack']], ['Pickaxes', ['pickaxe']], ['Gliders', ['glider']], ['Emotes and more', ['emote', 'emoji', 'spray', 'toy']], ['Wraps', ['wrap']], ['Car parts', ['body', 'decal', 'wheel', 'trail', 'boost']], ['Instruments', ['guitar', 'bass', 'drum', 'mic', 'keytar', 'aura']]] : [];
+    const kinds = catalog ? [['Outfits', ['outfit']], ['Back blings', ['backpack']], ['Pickaxes', ['pickaxe']], ['Gliders', ['glider']], ['Emotes and more', ['emote', 'emoji', 'spray', 'toy']], ['Wraps', ['wrap']], ['Music', ['music']], ['Car parts', ['body', 'decal', 'wheel', 'trail', 'boost']], ['Instruments', ['guitar', 'bass', 'drum', 'mic', 'keytar', 'aura']]] : [];
     modal('small scroll', h('h3', {}, 'Your locker'),
       o ? h('p', {}, 'Last read ' + new Date(o.updated).toLocaleString() + '.') : h('p', {}, 'No locker loaded yet.'),
       kinds.length > 0 && o && h('div', { className: 'stat' }, kinds.map(([t, k]) => h('div', {}, h('b', {}, String(ownedOf(k).length)), t))),
