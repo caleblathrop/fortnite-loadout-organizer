@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      5.7
+// @version      5.8
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -125,6 +125,9 @@
   data.extra = data.extra || {};          // look -> 1: a variant you like enough to compete for a slot of its own
   data.out = data.out || {};              // outfit id -> 1: you don't want it in a slot
   data.pal = data.pal || {};              // car item -> its palette, for the ones you corrected (see carPalette)
+  data.fresh = data.fresh || {};          // new item -> 1 until you use it or skip it, then 0
+  data.tailor = data.tailor || {};        // outfit id -> the season its look is set to now, for skins whose look changes by season. '1': marked but never worn, '': not marked
+  data.fit = data.fit || {};              // 'winter>id' -> { look, note }: how that skin looks that season. Its items are in data.gear, under '@winter>id'
   data.gear = data.gear || {};            // look -> { at, name, items, styles }: what a skin had when it last left your loadouts
   data.duels = data.duels || {};          // 'a~b' -> which one you picked
   data.archive = data.archive || {};      // 'Winter 2027' -> { season, year, saved, loadouts }
@@ -312,11 +315,17 @@
     if (linked(l, key)) assignItem(l, TWIN[key], id, season);
     if (key === 'outfit' && l.items.outfit && (l.tags || []).length) { const had = tagsOf(l.items.outfit, l.styles && l.styles.outfit); if (had.length === l.tags.length && had.every(t => l.tags.includes(t))) l.tags = []; }
     const kept = key !== 'outfit' && l.items[key] === id && l.styles && l.styles[key];
+    if (l.items[key] !== id && data.loadouts.includes(l) && (data.fresh[id] || data.loadouts.some(x => todoOf(x).some(k => x.todo[k] === id)))) markTodo(l, key, id);
     l.items[key] = id; if (key === 'outfit' && l.styles) delete l.styles.was;
     const b = kept || bestStyle(id, season);
     if (b) (l.styles || (l.styles = {}))[key] = b; else if (l.styles) delete l.styles[key];
     if (key === 'outfit' && !(l.tags || []).length && tagsOf(id, b).length) l.tags = [...tagsOf(id, b)];
   }
+  // l.todo: slot -> the new item you still have to add in Fortnite. It only counts while that item is still in the slot.
+  const todoOf = l => Object.keys(l.todo || {}).filter(k => l.todo[k] && l.items[k] === l.todo[k]), hasTodo = l => todoOf(l).length > 0;
+  const markTodo = (l, key, id) => { (l.todo || (l.todo = {}))[key] = id; }, clearTodo = (l, key) => { if (!l.todo) return; if (key) delete l.todo[key]; else l.todo = {}; if (!Object.keys(l.todo).length) delete l.todo; };
+  const doneNew = id => { if (data.fresh[id]) { data.fresh[id] = 0; save(); } };   // you put it somewhere yourself, so it's no longer news
+  const lText = l => { const t = todoOf(l).sort(), o = { name: l.name || '', tags: l.tags || [], items: sortObj(l.items), styles: sortObj(l.styles) }; if (t.length) o.todo = Object.fromEntries(t.map(k => [k, l.todo[k]])); return JSON.stringify(o); };
   function removeItem(l, key) { if (l.items[key] && linked(l, key)) removeItem(l, TWIN[key]); delete l.items[key]; if (l.styles) { delete l.styles[key]; if (key === 'outfit') delete l.styles.was; } }
   const setOutfit = (l, id, season) => assignItem(l, 'outfit', id, season);
   // ---------- Change stamps, so two devices can merge ----------
@@ -337,13 +346,16 @@
     for (const k in data.extra) f['e:' + k] = '1';
     for (const k in data.gear) f['m:' + k] = gearText1(data.gear[k]);
     for (const k in data.pal) f['p:' + k] = data.pal[k];
+    for (const k in data.fresh) f['u:' + k] = data.fresh[k] ? '1' : '0';
+    for (const k in data.tailor) f['t:' + k] = data.tailor[k] || '-';
+    for (const k in data.fit) f['i:' + k] = JSON.stringify([data.fit[k].look || '', data.fit[k].note || '']);
     for (const k in data.swaps) f['w:' + k] = data.swaps[k] || '-';
     for (const k in data.skipped) f['k:' + k] = String(data.skipped[k]);
     if (data.seasonal) f['g:seasonal'] = JSON.stringify([data.seasonal.season, data.seasonal.year, data.seasonal.skip || '']);
     for (const k in data.archive) { const a = data.archive[k]; f['a:' + k] = JSON.stringify([a.season, a.year, a.saved, a.loadouts.map(l => ({ name: l.name || '', tags: l.tags || [], items: sortObj(l.items), styles: sortObj(l.styles) }))]); }
     data.loadouts.forEach((l, i) => {
       if (!l.name && !(l.tags || []).length && !Object.keys(l.items || {}).length) return;
-      f['l:' + i] = JSON.stringify({ name: l.name || '', tags: l.tags || [], items: sortObj(l.items), styles: sortObj(l.styles) });
+      f['l:' + i] = lText(l);
     });
     return f;
   }
@@ -356,6 +368,9 @@
     else if (t === 'h') { if (v == null) data.shuffle = null; else try { const [slot, min, who] = JSON.parse(v); if (slot >= 15 && slot < SLOTS) data.shuffle = { slot: +slot, min: +min || 0, who: ['now', 'all'].includes(who) ? who : '' }; } catch (e) { /* skip */ } }
     else if (t === 'm') { if (v == null) delete data.gear[id]; else try { const [at, name, items, styles] = JSON.parse(v); if (items && typeof items === 'object') data.gear[id] = { at: +at || 0, name: String(name || ''), items, styles: styles || {} }; } catch (e) { /* skip */ } }
     else if (t === 'p') { if (v == null) delete data.pal[id]; else if (/^[bsn]p?$/.test(v)) data.pal[id] = v; }
+    else if (t === 'u') { if (v == null) delete data.fresh[id]; else data.fresh[id] = v === '1' ? 1 : 0; }
+    else if (t === 't') { if (v == null) delete data.tailor[id]; else data.tailor[id] = v === '1' || SEASONS.includes(v) ? v : ''; }
+    else if (t === 'i') { if (v == null) delete data.fit[id]; else try { const [look, note] = JSON.parse(v); data.fit[id] = { look: String(look || ''), note: String(note || '') }; } catch (e) { /* skip */ } }
     else if (t === 'e') { if (v == null) delete data.extra[id]; else data.extra[id] = 1; }
     else if (t === 'x') { if (v == null) delete data.out[id]; else data.out[id] = 1; }
     else if (t === 'f') { if (v == null) delete data.favs[id]; else data.favs[id] = 1; }
@@ -367,11 +382,13 @@
     else if (t === 'l') {
       const n = +id; if (!(n >= 0 && n < SLOTS)) return;
       if (v == null) { data.loadouts[n] = blank(); return; }
-      try { const o = JSON.parse(v); data.loadouts[n] = { name: String(o.name || ''), tags: (o.tags || []).map(String), items: o.items || {}, styles: o.styles || {} }; } catch (e) { /* skip a bad entry */ }
+      try { const o = JSON.parse(v); data.loadouts[n] = { name: String(o.name || ''), tags: (o.tags || []).map(String), items: o.items || {}, styles: o.styles || {} }; if (o.todo && typeof o.todo === 'object') data.loadouts[n].todo = o.todo; } catch (e) { /* skip a bad entry */ }
     }
   }
   if (!data.mt) { data.mt = {}; for (const k in flat()) data.mt[k] = 1; }   // older data counts as "long ago"
   let snap = flat();
+  // Before 5.8 each device had its own list of new items.
+  { const old = get('lo.new', null); if (Array.isArray(old) && old.length) { for (const id of old) if (data.fresh[id] === undefined) { data.fresh[id] = 1; data.mt['u:' + id] = Date.now(); } snap = flat(); put('lo.data', data); put('lo.new', []); } }
   function stamp() {
     const f = flat(), now = Date.now(); rememberGear(f, now);
     for (const k of new Set([...Object.keys(f), ...Object.keys(snap)])) if (f[k] !== snap[k]) data.mt[k] = now;
@@ -419,7 +436,7 @@
     if (gearSeen && gearSeen.snap === snap && gearSeen.gear === data.gear && gearSeen.archive === data.archive) return gearSeen.map;
     const map = new Map(), add = (look, g, set) => { if (!look) return; const id = look.split('|')[0]; if (!map.has(id)) map.set(id, []); map.get(id).push({ look, g, set }); };
     for (const k in data.archive) for (const l of data.archive[k].loadouts || []) { const g = l && l.items && gearOf(l, data.archive[k].saved || 0); if (hasGear(g)) add(homeLook(l), g, k); }
-    for (const k in data.gear) if (!/^[~^]/.test(k)) add(k, data.gear[k]);
+    for (const k in data.gear) if (!/^[~^@]/.test(k)) add(k, data.gear[k]);
     for (const k in snap) if (k[0] === 'l' && k[1] === ':') { const l = JSON.parse(snap[k]); const st = wasOf(l) && data.gear['^' + homeLook(l)]; add(homeLook(l), st ? Object.assign({}, st, { at: Infinity }) : gearOf(l, Infinity)); }
     for (const list of map.values()) list.sort((a, b) => b.g.at - a.g.at);
     gearSeen = { snap, gear: data.gear, archive: data.archive, map }; return map;
@@ -456,11 +473,12 @@
   }
   function mergeTab(other) {
     if (!other || !Array.isArray(other.loadouts) || !other.mt) return { changed: false, newer: true };
-    const mine = data; data = Object.assign({ ratings: {}, seasons: {}, noStyle: {}, skipped: {}, ranks: {}, swaps: {}, shuffle: null, favs: {}, out: {}, extra: {}, gear: {}, pal: {}, duels: {}, archive: {}, seasonal: null }, other);
+    const mine = data; data = Object.assign({ ratings: {}, seasons: {}, noStyle: {}, skipped: {}, ranks: {}, swaps: {}, shuffle: null, favs: {}, out: {}, extra: {}, gear: {}, pal: {}, fresh: {}, tailor: {}, fit: {}, duels: {}, archive: {}, seasonal: null }, other);
     let f; try { f = flat(); } finally { data = mine; }
     return mergeIn(f, other.mt);
   }
   const save = () => {
+    for (const l of data.loadouts) if (l.todo) { const t = todoOf(l); if (!t.length) delete l.todo; else for (const k in l.todo) if (!t.includes(k)) delete l.todo[k]; }
     standing = null; stamp();
     if (!ASYNC) { const now = get('lo.rev', ''); if (now && now !== rev) mergeTab(get('lo.data', null)); }
     store(); if (afterSave) afterSave();
@@ -591,7 +609,7 @@
     const added = prev ? [...ids].filter(id => !prev.has(id) && (had.bn || catalog[id].k !== 'banner') && (had.sg || !catalog[id].j)) : [];
     owned = { ids: [...ids], updated: new Date().toISOString(), total: nums.length, unmatched, sig, bn, sg };
     put('lo.owned', owned);
-    if (added.length) put('lo.new', [...new Set([...get('lo.new', []), ...added])]);
+    const fresh = added.filter(id => !QUIET.has(catalog[id].k) && data.fresh[id] === undefined); if (fresh.length) { for (const id of fresh) data.fresh[id] = 1; save(); }
     owned.added = added;
     return owned;
   }
@@ -865,6 +883,18 @@
   .thumb{width:42px;height:42px;border-radius:8px;flex:none;background:var(--btn);overflow:hidden}.thumb img{width:100%;height:100%;object-fit:cover;display:block}
   .rn{flex:1;min-width:0}.rn b,.rn span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rn b{font-weight:600}
   .rn span{font-size:12.5px;color:var(--dim)}.empty .rn b{color:#7d8492;font-weight:400}.rn .warn{color:#ffb4aa}
+  .fitn{display:grid;gap:7px}.fitn textarea{width:100%;box-sizing:border-box;background:var(--btn);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:10px;font:inherit;font-size:16px;resize:vertical}
+  .thumb{position:relative}.ex{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#d3261a;color:#fff;font-weight:900;font-size:14px;line-height:1;flex:none;box-shadow:0 0 0 2px var(--bg)}.thumb .ex{position:absolute;right:1px;top:1px;width:17px;height:17px;font-size:12px;box-shadow:0 0 0 1.5px var(--bg)}
+  .todo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;padding:9px 12px;border-radius:10px;background:#3b2522;color:#ffd9d3;max-width:980px}
+  .wtile{position:relative;display:flex;flex-direction:column;min-width:0}.wtile>.tile{flex:1 1 auto}.wtile>.ex{position:absolute;right:-7px;top:-7px;width:36px;height:36px;font-size:21px;z-index:1;padding:0}
+  .walk>.mh{display:block}.wtop{display:flex;align-items:center;gap:8px}.wcard{display:flex;align-items:center;gap:12px;margin-top:8px}.wcard .wi{flex:1;min-width:0;display:grid;gap:6px}.wcard small{color:var(--soft);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wcard .vpic{width:62px;height:62px}.wgo{display:flex;gap:7px;flex:none}
+  .walk>.wstyle{flex:none;min-width:0}.wstyle summary b{color:var(--gold)}.wbody{min-width:0}.wbody>h2{margin:6px 0 10px}.wbody>.pick{margin-bottom:18px}.pick.wide{grid-template-columns:repeat(auto-fill,minmax(148px,1fr))}
+  .pick.wide .pic{height:128px}.now{position:absolute;right:5px;bottom:5px;width:52px;height:52px;border-radius:9px;border:2px solid #fff;overflow:hidden;box-shadow:0 2px 8px #000a}.now.no{display:grid;place-items:center;background:#12141ae0;color:#aeb6c4;font-size:11px;font-weight:700;border-color:#69718080}.pick.wide .tl{min-height:0;flex:1}
+  .use{margin-top:5px;text-align:center}.use.on{background:#24452f;color:#c9f2d6}.use.got{padding:8px 13px;line-height:20px;color:#8fd3a5;font-weight:700}.why{color:#e9d489}
+  .minis{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-top:5px}.minis i{display:block;aspect-ratio:1;border-radius:4px;background:var(--btn);overflow:hidden}.minis img{width:100%;height:100%;object-fit:contain;display:block}.minis em{grid-column:1/-1;color:var(--dim);font-size:11px;font-style:normal}
+  .walk .dp{height:min(30vh,240px)}.walk .duel{margin-top:4px}.walk .dc{text-align:center}.wdo{justify-content:center;margin:14px 0}
+  .wheel{position:relative;width:min(430px,100%);aspect-ratio:1;margin:6px auto 14px;--r:38%}.wslot{position:absolute;width:23%;aspect-ratio:1;left:calc(50% + var(--r)*var(--x));top:calc(50% + var(--r)*var(--y));transform:translate(-50%,-50%);border-radius:50%;border:2px solid var(--line);background:var(--card);padding:0;overflow:hidden;display:block}.wslot.on{border-color:#5fd08a}.wslot:hover{border-color:var(--gold)}
+  .wp{display:grid;place-items:center;height:100%;color:var(--dim);font-size:26px}.wp img{width:100%;height:100%;object-fit:contain;display:block}.wn{position:absolute;left:0;right:0;bottom:0;padding:2px 9% 11%;background:#000a;color:#fff;font-size:10px;line-height:1.15;text-align:center;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:46%}.whub{position:absolute;left:50%;top:50%;width:27%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;overflow:hidden;border:3px solid var(--gold)}.whub img{width:100%;height:100%;object-fit:contain;display:block}
   .none{padding:34px 16px;text-align:center;color:var(--dim)}
 
   .ed{overflow:auto;overscroll-behavior:contain;contain:layout paint}
@@ -972,6 +1002,7 @@
     .only-ph{display:block}.head{padding:8px 8px;border-bottom:1px solid var(--line);gap:7px}.head input[type=text]{flex:1 1 0;padding:9px 10px}
     .edbody{display:flex;flex-direction:column;padding:12px 12px 26px}
     .shufcard{order:-1;margin-bottom:14px}.hero{order:-1;display:grid;grid-template-columns:118px minmax(0,1fr);gap:14px;align-items:center;margin-bottom:14px}.hpic{height:148px}.hinfo b{font-size:19px;line-height:1.2}.hinfo .star{font-size:min(38px,9.2vw)}.hinfo .slabel{display:none}.hinfo .btn{padding:8px 13px}
+    .walk>.mh{padding-bottom:9px}.wcard{flex-wrap:wrap;gap:8px 10px;margin-top:4px}.wcard .vpic{width:54px;height:54px}.wcard .wi{flex:1 1 150px}.wgo{flex:1 1 100%}.wgo .btn{flex:1}.walk .dp{height:min(25vh,200px)}.hinfo .btn{white-space:normal;text-align:left}.pick.wide,.box .pick.wide{grid-template-columns:repeat(2,minmax(0,1fr))}
     .tiles{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.pick{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.acts .btn{flex:1 1 auto}
 
     .modal{padding:0;place-items:stretch}
@@ -1029,6 +1060,7 @@
     const p = lockerParam(START_URL);
     if (p && (!owned || owned.sig !== p.slice(-40))) await doImport(p);
     ownedSet = new Set(owned ? owned.ids : []);
+    if (catalog) seedFits();
     render();
   }
   async function doImport(param) {
@@ -1054,7 +1086,8 @@
     if (placed.extras) t += ' ' + placed.extras + ' matching set item' + (placed.extras === 1 ? ' was' : 's were') + ' added to loadouts.';
     return t;
   }
-  const newIds = () => get('lo.new', []).filter(id => ownedSet.has(id) && item(id));
+  const QUIET = new Set(['music', 'loadingscreen', 'spray', 'emoji', 'toy']);   // these come and go without a word
+  const newIds = () => Object.keys(data.fresh).filter(id => data.fresh[id] && ownedSet.has(id) && item(id) && !QUIET.has(item(id).k));
 
   // ---------- Getting new items through Fortnite.gg Companion ----------
   const want = () => Date.now() - get('lo.want', 0) < 15 * 60e3;
@@ -1170,8 +1203,7 @@
         h('button', { className: 'btn x', 'aria-label': 'Close the organizer', title: 'Close', onclick: () => { open = false; render(); } }, icon('close'))),
       banner, outfits.length > 0 && !banner && versionBanner(),
       n > 0 && h('div', { className: 'note newbar' + (editing ? ' hide-ph' : '') }, h('span', {}, n + ' new cosmetic' + (n === 1 ? '' : 's')),
-        h('button', { className: 'btn', onclick: newModal }, 'See what\'s new'),
-        h('button', { className: 'btn', onclick: () => { put('lo.new', []); render(); } }, 'Clear marks'))].filter(Boolean));
+        h('button', { className: 'btn', onclick: newModal }, 'See what\'s new'))].filter(Boolean));
     shell.nav.replaceChildren(...(ph ? [h('button', { className: 'tab', 'aria-current': 'page', onclick: () => { editing = false; menuOpen = false; render(); } }, icon('list'), 'Loadouts'),
       ...main.map(([t, f, dis, ic]) => h('button', { className: 'tab', disabled: dis, onclick: f }, icon(ic), t)), more] : []));
   }
@@ -1183,7 +1215,7 @@
       shell.sig.tools = tsig;
       const old = tools.querySelector('input'), search = old || h('input', { type: 'search', placeholder: 'Search loadouts, tags, items', 'aria-label': 'Search loadouts', value: q, 'data-f': 'q', enterKeyHint: 'search', oninput: e => { q = e.target.value; renderSide(); shell.side.lastChild.scrollTop = 0; } });
       const rest = [h('select', { 'aria-label': 'Show', onchange: e => { filter = e.target.value; renderSide(); } },
-          [['all', 'All 200'], ['set', 'Set up'], ['empty', 'Empty'], ['problem', 'Needs attention'], ['swaps', 'Has a swap'], ...(data.seasonal ? [['seasonal', 'Seasonal slots']] : []), ...SEASONS.map(t => ['season:' + t, t])].map(([v, t]) => h('option', { value: v, selected: filter === v }, t))),
+          [['all', 'All 200'], ['set', 'Set up'], ['empty', 'Empty'], ['problem', 'Needs attention'], ['swaps', 'Has a swap'], ['todo', 'Has a ! (add in Fortnite)'], ...(data.seasonal ? [['seasonal', 'Seasonal slots']] : []), ...SEASONS.map(t => ['season:' + t, t])].map(([v, t]) => h('option', { value: v, selected: filter === v }, t))),
         h('select', { 'aria-label': 'Order', onchange: e => { listOrder = e.target.value; renderSide(); } },
           [['slot', 'Slot order'], ['rating', 'Best rated first']].map(([v, t]) => h('option', { value: v, selected: listOrder === v }, t))),
         listOrder === 'rating' && h('button', { className: 'btn wide', onclick: reorderModal }, 'Make this the slot order')].filter(Boolean);
@@ -1195,6 +1227,7 @@
       if (filter === 'set' && !l.items.outfit && !isShuffle(i)) return false;
       if (filter === 'problem' && !problems(l).length) return false;
       if (filter === 'swaps' && !swapNote(l, i)) return false;
+      if (filter === 'todo' && !hasTodo(l)) return false;
       if (filter === 'seasonal' && !isSeasonal(i)) return false;
       if (filter.startsWith('season:') && !(l.tags || []).includes(filter.slice(7))) return false;
       if (!qq) return true;
@@ -1221,11 +1254,11 @@
     const st = o && l.styles && l.styles.outfit ? styleById(l.items.outfit, l.styles.outfit) : null, pic = st && st.img ? st.img : o && o.img;
     const title = o || l.name || shuf ? label(l, i) : seas ? 'Empty ' + data.seasonal.season + ' slot' : 'Empty';
     const sub = pr.length ? pr[0] : [shuf ? 'Skins without a loadout' : '', sc > 0.5 ? '\u2605' + starText(sc - 0.5) : '', n ? n + (n === 1 ? ' item' : ' items') : '', (l.tags || []).join(', ')].filter(Boolean).join(' \u00b7 ');
-    const swp = pr.length ? '' : swapNote(l, i), sig = [title, sub, swp, pic, pr.length, i === sel, seas && data.seasonal.season, !!o, shuf].join('|'), had = shell.rows.get(i);
+    const swp = pr.length ? '' : swapNote(l, i), sig = [title, sub, swp, pic, pr.length, i === sel, seas && data.seasonal.season, !!o, shuf, todoOf(l).length].join('|'), had = shell.rows.get(i);
     if (had && had.sig === sig) return had.el;
     const el = h('button', { className: 'row' + (o || shuf ? '' : ' empty'), 'aria-current': String(i === sel), onclick: () => openLoadout(i) },
       h('span', { className: 'num', css: seas ? 'color:' + SEASON_COLOR[data.seasonal.season] : '', title: seas ? 'Seasonal slot: ' + setKey(data.seasonal) : '' }, '#' + (i + 1)),
-      h('span', { className: 'thumb' }, had && had.pic === pic && had.img ? had.img : shuf ? icon('shuffle') : o && img(pic === o.img ? o : Object.assign({}, o, { img: pic }))),
+      h('span', { className: 'thumb' }, had && had.pic === pic && had.img ? had.img : shuf ? icon('shuffle') : o && img(pic === o.img ? o : Object.assign({}, o, { img: pic })), hasTodo(l) && h('span', { className: 'ex', title: many(todoOf(l).length, 'new item', 'new items') + ' to add in Fortnite', role: 'img', 'aria-label': many(todoOf(l).length, 'new item', 'new items') + ' to add in Fortnite' }, '!')),
       h('span', { className: 'rn' }, h('b', {}, title), h('span', { className: pr.length ? 'warn' : '' }, sub), swp && h('span', { className: 'swp' + (wasOf(l) ? ' on' : '') }, icon('swap'), h('span', {}, swp))));
     shell.rows.set(i, { sig, el, pic, img: el.querySelector('img') });
     return el;
@@ -1234,7 +1267,7 @@
   // Right (or the second phone screen): the selected loadout
   function renderEd() {
     const l = data.loadouts[sel], u = usage(), ed = shell.ed, oid = l.items.outfit, o = item(oid);
-    const sig = JSON.stringify([sel, l.tags, l.items, l.styles, Object.values(l.items).map(id => [(u[id] || []).length, ownedSet.has(id), score(id)]), useStyles(), !!catalog, data.seasonal && isSeasonal(sel), oid && rating(wears(l)), oid && swapText(wears(l)), isShuffle(sel), swapNote(l, sel), Object.keys(data.gear).filter(k => /^[~^]/.test(k)).join()]);
+    const sig = JSON.stringify([sel, l.tags, l.items, l.styles, todoOf(l), data.loadouts.filter(hasTodo).length, Object.values(l.items).map(id => [(u[id] || []).length, ownedSet.has(id), score(id)]), useStyles(), !!catalog, data.seasonal && isSeasonal(sel), oid && rating(wears(l)), oid && swapText(wears(l)), isShuffle(sel), swapNote(l, sel), Object.keys(data.gear).filter(k => /^[~^@]/.test(k)).join(), oid && fitOn(l, sel), oid && fitOn(l, sel) && fitText(fitOn(l, sel), homeId(l))]);
     const nameBox = ed.querySelector('[data-f=name]');
     if (shell.sig.ed === sig && shell.sig.l === l) { if (nameBox && root.activeElement !== nameBox && nameBox.value !== l.name) nameBox.value = l.name; return; }
     const moved = shell.sig.sel !== sel, at = ed.scrollTop;
@@ -1246,7 +1279,8 @@
       h('div', { className: 'hinfo' }, h('b', {}, o.n), h('small', {}, [L.st && L.st.n + ' style', o.s && o.s + ' set', o.sr].filter(Boolean).join(' \u00b7 ')),
         starInput(rating(key), n => { data.ratings[key] = n; save(); render(); }),
         h('div', { className: 'row2' }, h('button', { className: 'btn', onclick: () => quizModal([key], {}) }, 'Compare it'),
-          h('button', { className: 'btn', 'data-swap': '1', onclick: () => swapModal(worn ? worn.look : key, () => { closeModal(); render(); }) }, worn ? 'Standing in for ' + shortName(worn.look) : swapText(key)))));
+          h('button', { className: 'btn', 'data-swap': '1', onclick: () => swapModal(worn ? worn.look : key, () => { closeModal(); render(); }) }, worn ? 'Standing in for ' + shortName(worn.look) : swapText(key)),
+          sel >= slotFrom() && !fitOn(l, sel) && h('button', { className: 'btn', 'data-fit': '1', onclick: () => fitModal(homeId(l), () => { closeModal(); render(); }) }, 'New look each season'))));
     const shufCard = !oid && isShuffle(sel) && h('div', { className: 'shufcard' }, icon('shuffle'), h('b', {}, SHUFFLE), h('p', {}, 'This loadout gives skins without their own a chance to show up. You can still pick the other items here.'), h('button', { className: 'btn main', onclick: shuffleModal }, 'Which skins to favorite'));
     ed.replaceChildren(
       h('div', { className: 'head' },
@@ -1262,12 +1296,28 @@
             h('button', { className: 'btn main', 'data-suggest': '1', disabled: !oid, onclick: () => suggestModal(sel) }, 'Suggest items'),
             h('button', { className: 'btn', onclick: () => moveModal(sel) }, 'Move or copy'),
             h('button', { className: 'btn', disabled: !Object.keys(l.items).length && !l.name, onclick: () => clearModal(sel) }, 'Clear')),
+          todoBar(l),
+          edFit(l),
           edSwaps(l),
-          SECTIONS.map(([sec, list]) => [sec === 'Emotes' ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-emotes': '1', disabled: !list.some(([k]) => l.items[k]), title: 'Put these emotes in other loadouts too', onclick: () => emotesModal(sel) }, 'Copy to others')) : sec === 'Wraps' ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-wrapall': '1', onclick: () => pickModal('wrap1', true) }, 'One wrap for all 7')) : list[0][0] === 'suvbody' && Object.keys(TWIN).some(k => l.items[k] && (l.items[k] !== l.items[TWIN[k]] || ((l.styles || {})[k] || '') !== ((l.styles || {})[TWIN[k]] || ''))) ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-same': '1', title: 'Wheels, trail and boost from the sports car', onclick: () => { for (const k in TWIN) if (l.items[k]) { l.items[TWIN[k]] = l.items[k]; setStyle(l, TWIN[k], l.styles && l.styles[k]); } save(); render(); } }, 'Same as sports car')) : h('h2', {}, sec), h('div', { className: 'tiles' }, list.map(([key]) => tile(l, key, u)))])),
+          SECTIONS.map(([sec, list]) => [sec === 'Emotes' ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-emotes': '1', disabled: !list.some(([k]) => l.items[k]), title: 'Put these emotes in other loadouts too', onclick: () => emotesModal(sel) }, 'Copy to others')) : sec === 'Wraps' ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-wrapall': '1', onclick: () => pickModal('wrap1', true) }, 'One wrap for all 7')) : list[0][0] === 'suvbody' && Object.keys(TWIN).some(k => l.items[k] && (l.items[k] !== l.items[TWIN[k]] || ((l.styles || {})[k] || '') !== ((l.styles || {})[TWIN[k]] || ''))) ? h('div', { className: 'sech' }, h('h2', {}, sec), h('button', { className: 'btn', 'data-same': '1', title: 'Wheels, trail and boost from the sports car', onclick: () => { for (const k in TWIN) if (l.items[k]) { l.items[TWIN[k]] = l.items[k]; setStyle(l, TWIN[k], l.styles && l.styles[k]); } save(); render(); } }, 'Same as sports car')) : h('h2', {}, sec), h('div', { className: 'tiles' }, list.map(([key]) => todoTile(l, key, tile(l, key, u))))])),
         hero || shufCard || ''));
     ed.scrollTop = moved ? 0 : at;
   }
 
+  // In an open loadout: what still has to be added in Fortnite.
+  function todoBar(l) {
+    const ks = todoOf(l); if (!ks.length) return null;
+    const at = sel, more = data.loadouts.map((x, i) => i).filter(i => i !== at && hasTodo(data.loadouts[i])), next = more.find(i => i > at) ?? more[0];
+    const wipe = () => { const was = clone(data.loadouts[at].todo); clearTodo(data.loadouts[at]); save(); render(); status('Cleared the ! on #' + (at + 1) + '.', false, ['Undo', () => { data.loadouts[at].todo = was; save(); }]); };
+    return h('div', { className: 'todo', 'data-todo': '1' }, h('span', { className: 'ex', 'aria-hidden': 'true' }, '!'), h('span', { className: 'grow' }, many(ks.length, 'new item', 'new items') + ' to add in Fortnite. Tap a ! to clear it.'),
+      h('button', { className: 'btn', 'data-cleartodo': '1', onclick: wipe }, 'Clear all'), next !== undefined && h('button', { className: 'btn', 'data-nexttodo': '1', onclick: () => openLoadout(next) }, 'Next loadout with a !'));
+  }
+  // In an open loadout: which season's look a skin has on, when that changes by season.
+  function edFit(l) {
+    const on = catalog && l.items.outfit && fitOn(l, sel); if (!on) return null;
+    const id = homeId(l), text = fitText(on, id);
+    return h('div', { className: 'edsw', 'data-edfit': '1' }, h('div', { className: 'ver' }, h('span', { className: 'st' }, h('b', { css: 'color:' + SEASON_COLOR[on] }, on + ' look'), h('small', { css: 'white-space:pre-wrap' }, text || 'Write down how you set it up, so you can make it again next year.')), h('span', { className: 'vbtn' }, h('button', { className: 'btn', onclick: () => fitModal(id, () => { closeModal(); render(); }) }, 'Seasonal looks'))));
+  }
   // In an open loadout: the regular skin and what swaps with it, side by side.
   function edSwaps(l) {
     if (!catalog || !l.items.outfit || sel < slotFrom()) return null;
@@ -1334,6 +1384,12 @@
     const others = id && u[id] ? u[id].filter(i => i !== sel) : [];
     return skinTile(it, { small: s.label, key: st && st.key, cls: id && !ownedSet.has(id) ? 'gone' : '', badge: others.length > 0 && '\u00d7' + (others.length + 1), name: it ? it.n + (st ? ' (' + st.n + ')' : '') : '\u00a0', sub: gearText(id), onclick: () => pickModal(key),
       title: it ? it.n + (others.length ? ' (also in #' + others.map(i => i + 1).join(', #') + ')' : '') : 'Choose ' + s.label });
+  }
+
+  function todoTile(l, key, el) {
+    if (!todoOf(l).includes(key)) return el;
+    const at = sel, id = l.todo[key], n = item(id) ? item(id).n : slotName(key);
+    return h('div', { className: 'wtile' }, el, h('button', { className: 'ex', 'data-ex': key, 'aria-label': 'Clear the ! on ' + n, title: 'Added it in Fortnite? Tap to clear', onclick: () => { clearTodo(data.loadouts[at], key); save(); render(); status(n + ' is marked as added.', false, ['Undo', () => { const c = data.loadouts[at]; if (c.items[key] === id) { markTodo(c, key, id); save(); } }]); } }, '!'));
   }
 
   // ---------- Set matching and auto-fill ----------
@@ -1533,9 +1589,9 @@
     }
     return out;
   }
-  function useSuggestions(l, picks, only) {
+  function useSuggestions(l, picks, only, mine) {
     let n = 0;
-    for (const key in picks) { if (only && !only.has(key)) continue; const id = picks[key].id; if (l.items[key] === id) continue; assignItem(l, key, id); n++; }
+    for (const key in picks) { if (only && !only.has(key)) continue; const id = picks[key].id; if (l.items[key] === id) continue; assignItem(l, key, id); if (mine) doneNew(id); n++; }
     dropDecal(l, 'body'); dropDecal(l, 'suvbody'); return n;
   }
   // Every picture the suggestions need for these looks and slots.
@@ -1604,7 +1660,7 @@
     const quick = (t, f) => h('button', { className: 'btn', onclick: () => { on.clear(); can.filter(f).forEach(i => on.add(i)); draw(); } }, t);
     function apply() {
       const before = new Map([...on].map(i => [i, clone(data.loadouts[i])])); let n = 0;
-      for (const i of on) { const l = data.loadouts[i]; let hit = false; for (const k of mine) if (!(keep && l.items[k])) { l.items[k] = src.items[k]; setStyle(l, k, src.styles && src.styles[k]); hit = true; } if (hit) n++; }
+      for (const i of on) { const l = data.loadouts[i]; let hit = false; for (const k of mine) if (!(keep && l.items[k])) { const isNew = todoOf(src).includes(k) && l.items[k] !== src.items[k]; l.items[k] = src.items[k]; if (isNew) markTodo(l, k, l.items[k]); setStyle(l, k, src.styles && src.styles[k]); hit = true; } if (hit) n++; }
       save(); render();
       modal('small', h('h3', {}, 'Done'), h('p', {}, n ? 'The emotes from #' + (from + 1) + ' are in ' + many(n, 'loadout', 'loadouts') + ' now.' : 'Nothing changed. Those loadouts had no empty emote slots.'),
         h('div', { className: 'row2' }, h('button', { className: 'btn main', onclick: () => { closeModal(); render(); } }, 'OK'),
@@ -1637,8 +1693,8 @@
     };
     draw(false); return host;
   }
-  function styleList(id, cur, on, strip) {
-    const it = item(id), gear = isGear(id), groups = gear ? groupsOf(id).map(g => Object.assign({}, g, { list: g.list.filter(x => !data.noStyle[x.key]) })).filter(g => g.list.length) : stylesOf(id).length ? [{ name: 'Style', first: 'Default', list: stylesOf(id) }] : [];
+  function styleList(id, cur, on, strip, multi) {
+    const it = item(id), gear = multi || isGear(id), groups = gear ? groupsOf(id).map(g => Object.assign({}, g, { list: g.list.filter(x => !data.noStyle[x.key]) })).filter(g => g.list.length) : stylesOf(id).length ? [{ name: 'Style', first: 'Default', list: stylesOf(id) }] : [];
     if (!groups.length) return null;
     const box = h('div', {}), rows = groups.map(g => {
       const mine = () => { const w = styleKeys(cur()); return g.list.find(x => w.includes(x.key)) || null; };
@@ -1724,7 +1780,7 @@
       if (box) box.scrollTop = 0;
     }
     function use() {
-      const l = data.loadouts[i], before = clone(l), only = new Set(live()), n = useSuggestions(l, picks, only);
+      const l = data.loadouts[i], before = clone(l), only = new Set(live()), n = useSuggestions(l, picks, only, true);
       save(); closeModal(); status(many(n, 'item', 'items') + ' added to #' + (i + 1) + '.', false, ['Undo', () => { data.loadouts[i] = before; save(); }]); render();
     }
     modal('scroll', h('div', {}, h('h3', {}, 'Suggestions for ' + L.name), go, h('button', { className: 'btn x', 'aria-label': 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))),
@@ -1799,7 +1855,7 @@
       fillGrid(grid, list, x => {
         const id = x.i.toLowerCase(), used = (u[id] || []).filter(i => i !== sel);
         return skinTile(x, { cls: setOf && x.s === setOf && key !== 'outfit' ? 'match' : '', isNew: fresh.has(id), badge: used.length > 0 && 'in ' + used.length, sub: key === 'outfit' ? !used.length && id !== homeId(here()) && savedGear(id, here()) ? 'Has saved items' : '' : [x.by, fits && fits.get(x).why, gearText(id)].filter(Boolean).join(' \u00b7 '),
-          title: x.n + (x.s ? ' (' + x.s + ' set)' : '') + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => { const ks = keys(), old = key === 'outfit' && clone(here()); for (const z of ks) assignItem(here(), z, id, season); if (old && (homeId(old) !== id || wasOf(old))) wearSaved(here(), at, old); const off = dropDecal(here(), key); if (off) status('The ' + off + ' decal is for another car, so it was taken off.'); if (key === 'outfit') { setOut(id, false); const more = !season && used.length && Object.keys(data.extra).find(k => k.split('|')[0] === id && isOwn(k) && !slotsWith(k).length); if (more) setLook(here(), more); }   // already used, but a variant still wants its own slot
+          title: x.n + (x.s ? ' (' + x.s + ' set)' : '') + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => { const ks = keys(), old = key === 'outfit' && clone(here()); for (const z of ks) assignItem(here(), z, id, season); doneNew(id); if (old && (homeId(old) !== id || wasOf(old))) wearSaved(here(), at, old); const off = dropDecal(here(), key); if (off) status('The ' + off + ' decal is for another car, so it was taken off.'); if (key === 'outfit') { setOut(id, false); const more = !season && used.length && Object.keys(data.extra).find(k => k.split('|')[0] === id && isOwn(k) && !slotsWith(k).length); if (more) setLook(here(), more); }   // already used, but a variant still wants its own slot
           save(); closeModal(); render(); const ask = () => { if (here().items[key] === id && !(modalMount && modalMount.childNodes.length)) styleStep(id, at, ks, () => pickModal(key, all7)); }; if (asksStyle(id)) styleStep(id, at, ks, () => pickModal(key, all7)); if (ggWaiting(id)) ggWork({ id, then: () => { if (listedGroups(id).length) { render(); if (modalMount.querySelector('[data-step="' + id + '"]')) closeModal(); ask(); } } }); } });
       });
     }
@@ -1831,6 +1887,7 @@
     data.loadouts.forEach((l, i) => { const w = wasOf(l); if (!w) return; worn.add(wears(l)); const g = data.gear['^' + w.look]; if (hasGear(g) && good(w.look) && !sharedHome(l, w.look)) out.push({ id: '^' + w.look, look: w.look, g, kind: 'swap', what: 'Comes back to #' + (i + 1) + ' after ' + w.season }); });
     for (const k in data.gear) if (k[0] === '~') { const look = k.slice(1), g = data.gear[k]; if (worn.has(look) || !hasGear(g) || !good(look)) continue;
       const r = regularOf(look), t = lookTags(look); out.push({ id: k, look, g, kind: 'swap', del: true, what: r ? (t.length ? t.join(' and ') + ' swap' : 'Swap') + ' for ' + regName(r) : 'Used to be a swap' }); }
+    for (const k in data.gear) if (k[0] === '@') { const id = k.slice(k.indexOf('>') + 1), s = SEASONS.find(t => fitKey(t, id) === k); if (!s || !data.tailor[id] || data.tailor[id] === s || !item(id) || !hasGear(data.gear[k])) continue; out.push({ id: k, look: id, g: data.gear[k], kind: 'swap', del: true, what: s + ' look' }); }
     for (const [id, list] of gearIndex()) {
       if (!item(id)) continue; const any = list.find(y => !isOwn(y.look)), seen = new Set();
       for (const y of [any, ...list.filter(z => isOwn(z.look))]) { if (!y || seen.has(y.look)) continue; seen.add(y.look); if (ownGear(y.look) !== y.g) continue;
@@ -1874,7 +1931,7 @@
       fillGrid(grid, list, o => skinTile(o, { key: o.look, name: o.look ? shortName(o.look) : '', sub: savedGear(o.look || o.i.toLowerCase()) ? 'Has saved items' : '', onclick: () => {
         const i = nextEmpty(false);
         if (i < 0) { placeModal(o.look || lookKey(o.i.toLowerCase()), unusedModal); return; }
-        if (o.look) setLook(data.loadouts[i], o.look); else setOutfit(data.loadouts[i], o.i.toLowerCase(), season); dress(data.loadouts[i]); setOut(o.i.toLowerCase(), false); save(); closeModal(); openLoadout(i);
+        if (o.look) setLook(data.loadouts[i], o.look); else setOutfit(data.loadouts[i], o.i.toLowerCase(), season); dress(data.loadouts[i]); setOut(o.i.toLowerCase(), false); doneNew(o.i.toLowerCase()); save(); closeModal(); openLoadout(i);
       } }));
     }
     modal('', h('h3', {}, 'Unused outfits'),
@@ -2095,12 +2152,13 @@
   }
   // from: a saved set's name to start from, 'fill' for the best rated tagged skins, or 'empty'.
   function switchSeason(season, year, from, skipUsed) {
-    archiveCurrent();
+    archiveCurrent(); adoptFits();
     const src = data.archive[from] && clone(data.archive[from].loadouts);
     data.seasonal = { season, year, skip: setKey(seasonNow()) };
     for (let i = 0; i < SEASONAL; i++) data.loadouts[i] = src && src[i] ? src[i] : blank();
     // Last season's swaps come out, slots 1 to 15 fill up, then this season's swaps go in.
     data.loadouts.forEach((l, i) => { const w = i >= SEASONAL && wasOf(l); if (w) applyVersions([{ i, to: w.look, back: true }]); });
+    lastFits = fitPlan(); applyVersions(lastFits);
     const n = from === 'fill' ? fillSeason(skipUsed) : 0;
     standing = null; applyVersions(versionPlan());
     save(); return n;
@@ -2159,9 +2217,9 @@
         target === setKey(cur) ? h('p', {}, target + ' is already in slots 1 to 15.') : h('div', {}, opts.map(([v, t]) => h('label', { className: 'ck', css: 'padding:6px 0' }, h('input', { type: 'radio', name: 'from', checked: v === from, onchange: () => { from = v; } }), t))),
         h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: skip, onchange: e => { skip = e.target.checked; } }), 'When filling, skip skins that are already in slots 16 to 200'),
         h('div', { className: 'row2', css: 'margin-top:12px' }, h('button', { className: 'btn main', disabled: target === setKey(cur), onclick: () => {
-          const old = setKey(cur), was = clone(data.loadouts); switchSeason(season, year, from, skip); sel = 0; render(); const diff = data.loadouts.map((l, i) => ({ i, from: wears(was[i]), to: wears(l), gear: otherItems(l, gearOf(was[i])) })).filter(x => x.i >= SEASONAL && x.from !== x.to && x.from && x.to);
-          seasonalModal(diff.length > 0 && h('div', { className: 'note', css: 'margin:0 0 12px', 'data-diff': '1' }, h('b', {}, many(diff.length, 'other loadout', 'other loadouts') + ' swapped. Make the same changes in Fortnite:'), h('ul', { className: 'vlist' }, diff.map(planLine))));
-          status(old + ' is saved, and ' + target + ' is in slots 1 to 15.' + (diff.length ? ' ' + many(diff.length, 'other loadout', 'other loadouts') + ' swapped.' : ''));
+          const old = setKey(cur), was = clone(data.loadouts); switchSeason(season, year, from, skip); sel = 0; render(); const diff = data.loadouts.map((l, i) => ({ i, from: wears(was[i]), to: wears(l), gear: otherItems(l, gearOf(was[i])) })).filter(x => x.i >= SEASONAL && x.from !== x.to && x.from && x.to).concat(lastFits).sort((a, b) => a.i - b.i);
+          seasonalModal(diff.length > 0 && h('div', { className: 'note', css: 'margin:0 0 12px', 'data-diff': '1' }, h('b', {}, many(diff.length, 'other loadout', 'other loadouts') + (lastFits.length ? ' changed' : ' swapped') + '. Make the same changes in Fortnite:'), h('ul', { className: 'vlist' }, diff.map(planLine))));
+          status(old + ' is saved, and ' + target + ' is in slots 1 to 15.' + (diff.length ? ' ' + many(diff.length, 'other loadout', 'other loadouts') + (lastFits.length ? ' changed.' : ' swapped.') : ''));
         } }, 'Save ' + setKey(cur) + ' and switch'), h('button', { className: 'btn', onclick: closeModal }, 'Cancel')));
     }
     modal('small', h('h3', {}, 'Change season'), box); draw();
@@ -2344,10 +2402,72 @@
       const w = wasOf(l), mine = byId.get(homeId(l)), to = mine && madeIt(homeLook(l)) ? swapIn(homeId(l), homeLook(l), season, mine) : undefined, now = wears(l);
       if (to && to !== now) out.push({ i, from: now, to, look: w ? w.look : now }); else if (!to && w) out.push({ i, from: now, to: w.look, back: true });
     }
-    return out;
+    // A regular skin that comes back gets this season's look after that. Every other look goes on before a swap comes in.
+    const back = out.filter(p => p.back); return [...back, ...fitPlan(new Set(back.map(p => p.i))), ...out.filter(p => !p.back)];
   }
+  // ---------- Skins whose look changes by season ----------
+  // For skins you can dress up yourself, like Alias: one loadout, with its own look and items for each season.
+  let lastFits = [];
+  const fitKey = (season, id) => '@' + season.toLowerCase() + '>' + id, fitOf = (season, id) => data.fit[fitKey(season, id).slice(1)] || null;
+  const fitHas = (season, id) => !!data.gear[fitKey(season, id)] || !!fitOf(season, id);
+  const fitSlot = id => data.loadouts.findIndex((l, i) => i >= slotFrom() && !isShuffle(i) && homeId(l) === id);
+  // The season a loadout's skin is dressed for, or '' if its look doesn't change.
+  const fitOn = (l, i) => { const id = homeId(l), s = id && data.tailor[id]; return s && SEASONS.includes(s) && i === fitSlot(id) ? s : ''; };
+  // At Christmas, a skin without a Christmas look keeps or gets its Winter one, the same as swaps.
+  function fitTarget(id, season) { const cur = data.tailor[id], has = s => s === cur || fitHas(s, id), b = BACKUP[season]; return !has(season) && b && has(b) ? b : season; }
+  // Marked before it had a loadout: what it wears now is this season's look.
+  function adoptFits() { let n = 0; for (const id in data.tailor) if (data.tailor[id] === '1' && fitSlot(id) >= 0) { data.tailor[id] = seasonOn(); n++; } return n; }
+  function fitPlan(back) {
+    const out = [], season = seasonOn();
+    for (const id in data.tailor) {
+      const cur = data.tailor[id]; if (!SEASONS.includes(cur) || !item(id)) continue;
+      const i = fitSlot(id), to = fitTarget(id, season); if (i < 0 || to === cur || wasOf(data.loadouts[i]) && !(back && back.has(i))) continue;
+      const l = data.loadouts[i], g = data.gear[fitKey(to, id)]; out.push({ i, id, from: homeLook(l), to: homeLook(l), fit: to, first: !fitHas(to, id), own: !!g && otherItems(wasOf(l) && data.gear['^' + homeLook(l)] ? data.gear['^' + homeLook(l)] : l, g) });
+    }
+    return out.sort((a, b) => a.i - b.i);
+  }
+  function applyFit(p) {
+    const l = data.loadouts[p.i], cur = data.tailor[p.id]; if (homeId(l) !== p.id || wasOf(l)) return; const g = clone(data.gear[fitKey(p.fit, p.id)] || null);
+    if (SEASONS.includes(cur)) data.gear[fitKey(cur, p.id)] = gearOf(l, Date.now());
+    if (g) { const st = l.styles || {}, top = {}; for (const k of ['outfit', 'was']) if (st[k]) top[k] = st[k]; l.items = Object.assign({ outfit: l.items.outfit }, g.items); l.styles = Object.assign(top, g.styles); l.name = g.name || ''; }
+    data.tailor[p.id] = p.fit; gearSeen = null;
+  }
+  // How a skin looks in a season, in words: the styles you picked, then your note.
+  function fitText(season, id) {
+    const f = fitOf(season, id); if (!f) return '';
+    const picks = f.look ? listedGroups(id).map(g => { const x = g.list.find(y => f.look.split(JOIN).includes(y.key)); return x && g.name + ': ' + x.n; }).filter(Boolean).join(', ') : '';
+    return [picks, f.note].filter(Boolean).join('\n');
+  }
+  function fitModal(id, back, season) {
+    const x = item(id), i = fitSlot(id), on = data.tailor[id], again = s => fitModal(id, back, s), marked = !!on;
+    const mark = () => { data.tailor[id] = '1'; adoptFits(); save(); render(); again(); };
+    const head = h('div', { className: 'vhead' }, lookPic(i >= 0 ? homeLook(data.loadouts[i]) : id), h('div', {}, h('b', {}, x.n), h('p', {}, i >= 0 ? 'In slot #' + (i + 1) : 'Not in a loadout right now')));
+    if (!marked) {
+      modal('small', h('div', {}, h('h3', {}, 'Seasonal looks'), h('button', { className: 'btn', onclick: back }, 'Back')), head,
+        h('p', {}, 'For a skin you dress up yourself. It keeps its slot all year, with a look and items of its own for each season. When the season changes, this season\'s are saved and the next ones go in.'),
+        h('div', { className: 'row2' }, h('button', { className: 'btn main', 'data-fiton': '1', onclick: mark }, 'Change ' + x.n + ' by season')));
+      return;
+    }
+    const cur = SEASONS.includes(on) ? on : '', now = seasonOn(), s = season || cur || now, f = fitOf(s, id) || { look: '', note: '' }, k = fitKey(s, id), g = data.gear[k], l = i >= 0 ? data.loadouts[i] : null, stands = fitTarget(id, s) !== s;
+    const put1 = y => { data.fit[k.slice(1)] = Object.assign({ look: '', note: '' }, fitOf(s, id), y); save(); };
+    const items = s === cur && l && !wasOf(l) ? gearOf(l, 0) : s === cur && l ? data.gear['^' + homeLook(l)] : g, ks = items ? SECTIONS.flatMap(([, ls]) => ls.map(y => y[0])).filter(z => items.items[z]) : [];
+    const picks = listedGroups(id).length > 0 && h('div', {}, h('h2', {}, 'Styles'), styleList(id, () => (fitOf(s, id) || {}).look || '', v => put1({ look: v }), true, true));
+    const own = () => { put1({}); if (s === now) { applyVersions(fitPlan()); save(); } render(); again(s); };
+    const stop = h('button', { className: 'btn', 'data-fitoff': '1', onclick: () => { const was = on; data.tailor[id] = ''; save(); render(); back(); status(x.n + ' keeps the look it has now all year.', false, ['Undo', () => { data.tailor[id] = was; save(); }]); } }, 'Stop changing it by season');
+    modal('scroll', h('div', {}, h('h3', {}, 'Seasonal looks'), h('button', { className: 'btn main', onclick: () => { render(); back(); } }, 'Done')), head,
+      h('div', { className: 'chips one', role: 'group', 'aria-label': 'Season' }, SEASONS.map(t => h('button', { className: 'chip', 'data-fs': t, 'aria-pressed': String(t === s), css: t === s ? 'background:' + SEASON_COLOR[t] : '', onclick: () => again(t) }, t + (t === cur ? ' \u2713' : '')))),
+      h('p', { 'data-fitsay': '1' }, s === cur ? 'On now.' + (s !== now && fitTarget(id, now) === s ? ' It stays for ' + now + ' too, until you give ' + now + ' its own.' : '') : stands ? 'Same as ' + BACKUP[s] + ', until you give ' + s + ' its own look.' : g ? 'Goes back on when ' + s + ' starts.' : 'No items for ' + s + ' yet. When it starts, ' + x.n + ' keeps what it has on, and you change it from there.'),
+      stands ? h('div', { className: 'row2' }, h('button', { className: 'btn main', 'data-fitown': '1', onclick: own }, 'Give ' + s + ' its own look'))
+        : [h('label', { className: 'fitn' }, h('b', {}, 'How you set it up for ' + s), h('textarea', { rows: 4, 'data-fitnote': '1', placeholder: 'Colors, sprays, helmet and so on, so you can make it again next year', value: f.note, oninput: e => put1({ note: e.target.value.slice(0, 1500) }) })), picks,
+          ks.length > 0 && [h('h2', {}, 'Items for ' + s), h('div', { className: 'pick' }, ks.map(z => { const it = item(items.items[z]), st = it && items.styles && items.styles[z] ? styleById(items.items[z], items.styles[z]) : null; return skinTile(it, { key: st && st.key, small: slotName(z), name: it ? it.n : 'No longer in the catalog', rate: false, onclick: () => { if (it) viewer(st && st.img ? st.img : it.img, it.n); } }); }))]],
+      h('div', { className: 'row2', css: 'margin-top:14px' }, stop));
+  }
+  // The skins you said you dress up by season. Marked once; turning one off sticks.
+  const DRESS_UP = /^(the )?mandalorian$|^alias$|^caper$|^striped slinger$|^wonder ons?e?sie$/i;
+  function seedFits() { let n = adoptFits(); for (const x of ownedOf(['outfit'])) { const id = x.i.toLowerCase(); if (DRESS_UP.test(x.n.trim()) && data.tailor[id] === undefined) { data.tailor[id] = '1'; n++; } } if (n) { adoptFits(); save(); } }
   function applyVersions(plan) {
     for (const p of plan) {
+      if (p.fit) { applyFit(p); continue; }
       const l = data.loadouts[p.i], id = p.to.split('|')[0], w = wasOf(l), now = gearOf(l, Date.now()), next = clone(nextGear(l, p));
       if (!sharedHome(l, homeLook(l))) { if (w) keepSwap(wears(l), w.look, now); else data.gear['^' + p.look] = clone(now); gearSeen = null; }
       if (next) { l.items = Object.assign({}, next.items); l.styles = Object.assign({}, next.styles); l.name = next.name || ''; }
@@ -2376,6 +2496,7 @@
 
   function versionsModal(note) {
     const season = seasonOn(), plan = versionPlan(), list = versionList(), guess = versionGuesses(), off = Object.keys(data.swaps).filter(k => data.swaps[k] === '' && ownedSet.has(k.split('|')[0]) && lookTags(k).length);
+    const fits = Object.keys(data.tailor).filter(id => data.tailor[id] && item(id) && ownedSet.has(id)).sort((a, b) => item(a).n.localeCompare(item(b).n));
     const rank = v => (lookTags(v.key).includes(season) ? 0 : 2) + (slotOf(v.regular) >= 0 ? 0 : 1);
     list.sort((a, b) => rank(a) - rank(b) || shortName(a.key).localeCompare(shortName(b.key)));
     const set = (k, r) => { if (r === undefined) delete data.swaps[k]; else data.swaps[k] = r; save(); versionsModal(); };
@@ -2387,15 +2508,17 @@
     modal('scroll', h('div', {}, h('h3', {}, 'Swaps'), h('button', { className: 'btn', onclick: pickVersion }, 'Add a swap'), h('button', { className: 'btn x', 'aria-label': 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))),
       h('p', {}, 'A swap takes over a regular skin\'s slot while its season is on, then changes back. If that regular skin didn\'t make your ' + regularSlots() + ', the swap competes for slots 1 to 15 instead. Without a Christmas swap, a skin gets its Winter one at Christmas. Each version keeps its own items.'),
       note, plan.length > 0 && h('div', { className: 'note', css: 'margin:0 0 12px' }, h('b', {}, many(plan.length, 'slot', 'slots') + ' to change for ' + season),
-        h('ul', { className: 'vlist' }, plan.map(planLine)), h('button', { className: 'btn main', onclick: () => { const lines = plan.map(planLine), before = clone(data.loadouts); applyVersions(plan); save(); render();
-          versionsModal(h('div', { className: 'note', css: 'margin:0 0 12px' }, h('b', {}, 'Done. Make the same changes in Fortnite:'), h('ul', { className: 'vlist' }, lines), h('button', { className: 'btn', onclick: () => { data.loadouts = before; save(); render(); versionsModal(); } }, 'Undo'))); } }, 'Change ' + (plan.length === 1 ? 'it' : 'them'))),
+        h('ul', { className: 'vlist' }, plan.map(planLine)), h('button', { className: 'btn main', onclick: () => { const lines = plan.map(planLine), before = clone(data.loadouts), dressed = clone(data.tailor); applyVersions(plan); save(); render();
+          versionsModal(h('div', { className: 'note', css: 'margin:0 0 12px' }, h('b', {}, 'Done. Make the same changes in Fortnite:'), h('ul', { className: 'vlist' }, lines), h('button', { className: 'btn', onclick: () => { data.loadouts = before; data.tailor = dressed; save(); render(); versionsModal(); } }, 'Undo'))); } }, 'Change ' + (plan.length === 1 ? 'it' : 'them'))),
       guess.length > 0 && [h('h2', {}, 'Are these versions of the same skin?'), guess.map(v => row(v, 'Swap in for ' + item(v.regular).n + '?', h('button', { className: 'btn main', onclick: () => set(v.key, v.regular) }, 'Yes'), h('button', { className: 'btn', onclick: () => set(v.key, '') }, 'No')))],
       h('div', { className: 'row2', css: 'justify-content:space-between' }, h('h2', {}, 'Swapping in'), list.length > 0 && h('button', { className: 'btn', onclick: () => rateModal('outfit', '', 'swaps') }, 'See them in a grid')),
       list.length ? list.map(v => row(v, where(v), edit(v))) : h('p', {}, 'None yet. Give a style its own season in Rate skins and it shows up here, or tap Add a swap for two separate skins.'),
+      h('div', { className: 'row2', css: 'justify-content:space-between;margin-top:14px' }, h('h2', {}, 'Same skin, new look each season'), h('button', { className: 'btn', 'data-addfit': '1', onclick: () => pickLook('Which skin?', 'Pick a skin you dress up differently for each season. It keeps its slot, and its look and items change.', null, false, k => fitModal(k.split('|')[0], () => versionsModal()), () => versionsModal()) }, 'Add a skin')),
+      fits.length ? fits.map(id => { const i = fitSlot(id), ready = SEASONS.filter(t => t === data.tailor[id] || fitHas(t, id)); return h('div', { className: 'ver', 'data-fitrow': id }, lookPic(id), h('span', { className: 'st' }, h('b', {}, item(id).n), h('small', {}, (i < 0 ? 'Not in a loadout' : 'In slot #' + (i + 1) + (SEASONS.includes(data.tailor[id]) ? ', ' + data.tailor[id] + ' look on now' : '')) + (ready.length ? '. Set up: ' + ready.join(', ') : ''))), h('span', { className: 'vbtn' }, h('button', { className: 'btn', onclick: () => fitModal(id, () => versionsModal()) }, 'Edit'))); }) : h('p', {}, 'None yet. This is for skins you can customize yourself, like Alias or Caper.'),
       off.length > 0 && h('details', {}, h('summary', {}, 'Not swapping \u00b7 ' + off.length), off.map(k => h('div', { className: 'ver' }, lookPic(k), h('span', { className: 'st' }, h('b', {}, shortName(k)), tagDots(k)), h('span', { className: 'vbtn' }, h('button', { className: 'btn', onclick: () => set(k) }, 'Reset'))))));
   }
   const otherItems = (l, g) => !!g && JSON.stringify([sortObj(strip(l.items)), sortObj(strip(l.styles))]) !== JSON.stringify([sortObj(g.items), sortObj(g.styles)]);
-  const planLine = p => h('li', {}, '#' + (p.i + 1) + ' ' + shortName(p.from) + ' \u2192 ' + shortName(p.to) + ((p.gear === undefined ? otherItems(data.loadouts[p.i], nextGear(data.loadouts[p.i], p)) : p.gear) ? ', with its own items' : ''));
+  const planLine = p => p.fit ? h('li', { css: 'white-space:pre-wrap' }, '#' + (p.i + 1) + ' ' + item(p.id).n + ': ' + (p.first ? 'set up its ' + p.fit + ' look' : p.fit + ' look' + (p.own ? ', with its own items' : '')) + (fitText(p.fit, p.id) ? '\n' + fitText(p.fit, p.id) : '')) : h('li', {}, '#' + (p.i + 1) + ' ' + shortName(p.from) + ' \u2192 ' + shortName(p.to) + ((p.gear === undefined ? otherItems(data.loadouts[p.i], nextGear(data.loadouts[p.i], p)) : p.gear) ? ', with its own items' : ''));
   // One look's swaps: what it replaces, and what replaces it.
   function swapModal(key, back) {
     const L = lookOf(key), name = shortName(key), again = () => swapModal(key, back), list = data.seasons[key] || (data.seasons[key] = []), reg = regularOf(key), tags = lookTags(key);
@@ -2939,7 +3062,7 @@
       else { data.loadouts[i].name = ''; setOutfit(data.loadouts[i], id); }
       const l = data.loadouts[i]; l.tags = [...tags];
       if (L.st) (l.styles || (l.styles = {})).outfit = key; else if (l.styles) delete l.styles.outfit;
-      save(); sel = i; render(); duelKeys = null;
+      doneNew(id); save(); sel = i; render(); duelKeys = null;
       fill(body, h('p', { css: 'font-size:16px;color:#eceef2' }, L.name + ' is in slot #' + (i + 1) + (was ? ', replacing ' + was.n : '') + (got ? ', with the items it had before' : '') + '. Change loadout ' + (i + 1) + ' in Fortnite to match.'),
         h('div', { className: 'row2' }, h('button', { className: 'btn main', onclick: finish }, 'Done'), h('button', { className: 'btn', onclick: () => { data.loadouts[i] = old; setOut(id, wasOut); save(); render(); choose(); } }, 'Undo')));
     }
@@ -3258,28 +3381,185 @@
       } }, 'Reorder'), h('button', { className: 'btn', onclick: closeModal }, 'Cancel')));
   }
 
+  // ---------- New cosmetics, one at a time ----------
+  // Everything new, until you've used it somewhere or skipped it.
   function newModal() {
-    const u = usage(), list = newIds().map(item).sort((a, b) => a.k.localeCompare(b.k) || a.n.localeCompare(b.n));
-    const goes = (l, x) => { const id = x.i.toLowerCase(), want = x.k === 'body' ? (inSuv(id) ? 'suvbody' : 'body') : x.k === 'decal' ? (carsOf(id).includes(l.items.suvbody) ? 'suvdecal' : 'decal') : ''; return SECTIONS.flatMap(([, ls]) => ls).filter(([k, , kinds]) => want ? k === want : kinds.includes(x.k)); };
-    const slotFor = (l, x) => goes(l, x).find(([k]) => !l.items[k]) || goes(l, x)[0];
-    modal('', h('h3', {}, 'New since your last update'),
-      h('p', {}, 'Pick an outfit to put it in the next empty loadout. Pick anything else to add it to loadout #' + (sel + 1) + '.'),
-      h('div', { className: 'pick' }, list.map(x => {
-        const id = x.i.toLowerCase(), used = u[id] || [];
-        return skinTile(x, { small: (SECTIONS.flatMap(([, ls]) => ls).find(([, , kinds]) => kinds.includes(x.k)) || [, x.k])[1].replace(/ 1$/, ''), badge: used.length > 0 && 'in ' + used.length, title: x.n + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => {
-          if (x.k === 'outfit') {
-            if (used.length) { closeModal(); openLoadout(used[0]); return; }   // it already has a loadout
-            const i = nextEmpty(true);
-            if (i < 0) { placeModal(lookKey(id), newModal); return; }
-            setOutfit(data.loadouts[i], id); gearUp(data.loadouts[i]); sel = i;
-          } else {
-            const l = data.loadouts[sel], slot = slotFor(l, x);
-            assignItem(l, slot[0], id); dropDecal(l, slot[0]);
-          }
-          save(); closeModal(); openLoadout(sel);
-        } });
-      })),
-      h('div', { className: 'row2' }, list.some(x => x.k === 'outfit') && h('button', { className: 'btn main', onclick: () => quizModal(list.filter(x => x.k === 'outfit').map(x => x.i.toLowerCase()), { place: true, back: newModal }) }, 'Rate new skins by comparing')));
+    const u = usage(), list = newIds().map(item).sort(newOrder), ids = list.map(x => x.i.toLowerCase());
+    const clearAll = () => { for (const id of ids) data.fresh[id] = 0; save(); closeModal(); render(); status(many(ids.length, 'cosmetic', 'cosmetics') + ' cleared.', false, ['Undo', () => { for (const id of ids) data.fresh[id] = 1; save(); }]); };
+    modal('', h('h3', {}, 'New cosmetics'),
+      h('p', {}, !list.length ? 'Nothing new right now.' : 'Go through them one by one to see which loadouts each could go in. An item stays on this list until you use it somewhere or skip it.'),
+      list.length > 0 && h('div', { className: 'row2' }, h('button', { className: 'btn main', 'data-walk': '1', onclick: () => tryModal(ids) }, 'Go through ' + (ids.length === 1 ? 'it' : 'all ' + ids.length)),
+        list.some(x => x.k === 'outfit') && h('button', { className: 'btn', onclick: () => quizModal(list.filter(x => x.k === 'outfit').map(x => x.i.toLowerCase()), { place: true, back: newModal }) }, 'Rate new skins by comparing'),
+        h('button', { className: 'btn', 'data-clearnew': '1', onclick: clearAll }, 'Clear all')),
+      h('div', { className: 'pick' }, list.map(x => { const id = x.i.toLowerCase(), used = u[id] || []; return skinTile(x, { small: kindName(x), badge: used.length > 0 && 'in ' + used.length, onclick: () => tryModal([id, ...ids.filter(y => y !== id)]) }); })));
+  }
+  const KIND_ORDER = ['outfit', 'backpack', 'pickaxe', 'glider', 'shoe', 'contrail', 'aura', 'sidekick', 'emote', 'wrap', 'body', 'decal', 'wheel', 'trail', 'boost', 'guitar', 'bass', 'drum', 'mic', 'keytar', 'banner'];
+  const newOrder = (a, b) => KIND_ORDER.indexOf(a.k) - KIND_ORDER.indexOf(b.k) || a.n.localeCompare(b.n);
+  const kindName = x => (SECTIONS.flatMap(([, ls]) => ls).find(([, , kinds]) => kinds.includes(x.k)) || [, x.k])[1].replace(/ 1$/, '');
+  const EMOTES = [1, 2, 3, 4, 5, 6, 7, 8].map(n => 'emote' + n), WRAPS = [1, 2, 3, 4, 5, 6, 7].map(n => 'wrap' + n);
+
+  // The sets of items a new cosmetic could go in. i is the loadout. g is set when that version isn't worn right now, so its
+  // items wait in data.gear: '~look' for a seasonal swap, '^look' for the regular skin while its swap is in.
+  // '@winter>id' is one season's version of a skin whose look changes by season.
+  function tryTargets(season) {
+    const out = [], seen = new Set();
+    data.loadouts.forEach((l, i) => {
+      if (!l.items.outfit || isShuffle(i)) return;
+      const w = wasOf(l), reg = homeLook(l), shared = sharedHome(l, reg);
+      if (i < slotFrom()) { if (season) out.push({ i, look: wears(l), note: data.seasonal.season }); return; }
+      if (!season) { out.push(w && !shared && data.gear['^' + reg] ? { i, g: '^' + reg, look: reg, note: 'Back after ' + w.season } : { i, look: wears(l), note: !w && fitOn(l, i) ? fitOn(l, i) + ' look' : '' }); return; }
+      if (w) out.push({ i, look: wears(l), note: w.season + ' swap, in now' });
+      const on = fitOn(l, i); if (on) { if (!w) out.push({ i, look: reg, note: on + ' look, on now' }); for (const s of SEASONS) if (s !== on && data.gear[fitKey(s, homeId(l))]) out.push({ i, g: fitKey(s, homeId(l)), look: reg, note: s + ' look' }); }
+      if (!shared && madeIt(reg)) for (const v of swapsOn(reg)) if (v.key !== wears(l) && !seen.has(v.key)) { seen.add(v.key); out.push({ i, g: '~' + v.key, look: v.key, note: v.seasons.join(', ') + ' swap' }); }
+    });
+    return out;
+  }
+  // What such a set holds now, in the shape of a loadout.
+  function tryRead(t) {
+    const l = data.loadouts[t.i]; if (!t.g) return l;
+    const g = data.gear[t.g] || nextGear(l, { to: t.look, look: homeLook(l) }) || data.gear['^' + homeLook(l)] || gearOf(l, 0);
+    return { name: g.name || '', tags: [], items: Object.assign({ outfit: t.look.split('|')[0] }, g.items), styles: Object.assign({}, g.styles) };
+  }
+  const tryStill = t => { const l = data.loadouts[t.i]; return !!l.items.outfit && (t.g ? t.g[0] === '@' ? homeLook(l) === t.look && !!data.gear[t.g] : (t.g[0] === '^' ? homeLook(l) === t.look && wears(l) !== t.look : wears(l) !== t.look) : wears(l) === t.look); };
+  // Changes one of them. Returns a way back that only touches what this changed.
+  function tryWrite(t, slots, id, style) {
+    const was = clone(tryRead(t)), had = t.g && data.gear[t.g] ? clone(data.gear[t.g]) : null, l = t.g ? clone(was) : data.loadouts[t.i];
+    for (const k of slots) { assignItem(l, k, id); if (style !== undefined) setStyle(l, k, style); }
+    const off = slots.map(k => dropDecal(l, k)).filter(Boolean)[0] || '';
+    const diff = Object.keys(SLOT).filter(k => was.items[k] !== l.items[k] || ((was.styles || {})[k] || '') !== ((l.styles || {})[k] || ''));
+    if (t.g) { data.gear[t.g] = gearOf(l, Date.now()); gearSeen = null; } else for (const k of diff) if (l.items[k] === id && was.items[k] !== id) markTodo(l, k, id);
+    save();
+    const undo = () => {
+      if (t.g) { if (had) data.gear[t.g] = had; else delete data.gear[t.g]; gearSeen = null; save(); return; }
+      const c = data.loadouts[t.i], old = was.todo || {};
+      for (const k of diff) {
+        if (c.items[k] && c.items[k] !== id) continue;   // changed again since
+        if (was.items[k]) c.items[k] = was.items[k]; else delete c.items[k];
+        const s = (was.styles || {})[k]; if (s) (c.styles || (c.styles = {}))[k] = s; else if (c.styles) delete c.styles[k];
+        if (old[k]) markTodo(c, k, old[k]); else clearTodo(c, k);
+      }
+      save();
+    };
+    return { undo, off };
+  }
+
+  // The walk itself: one new item at the top, and every loadout it could go in below it.
+  let trySeason = false;   // Everyday or Seasonal, kept while the page is open
+  function tryModal(queue) {
+    let left = queue.filter(id => item(id)), later = [], count = 0; const total = left.length, placed = new Set();
+    next();
+    function next() { if (left.length) one(left[0]); else end(); }
+    function end() {
+      const marks = data.loadouts.filter(hasTodo).length;
+      modal('small', h('h3', {}, later.length ? 'That\'s the end for now' : 'That\'s all of them'),
+        h('p', {}, placed.size ? many(placed.size, 'loadout has', 'loadouts have') + ' something new.' : 'Nothing was added this time.'),
+        marks > 0 && h('p', {}, many(marks, 'loadout has', 'loadouts have') + ' a ! on it, for things you still need to add in Fortnite.'),
+        h('div', { className: 'row2' }, later.length > 0 && h('button', { className: 'btn main', 'data-again': '1', onclick: () => tryModal(later) }, 'Go through the ' + later.length + ' you left for later'),
+          marks > 0 && h('button', { className: 'btn' + (later.length ? '' : ' main'), 'data-marks': '1', onclick: () => { filter = 'todo'; q = ''; shell.sig.tools = ''; const f = shell.side.querySelector('.tools input'); if (f) f.value = ''; editing = false; closeModal(); render(); } }, 'Show loadouts with a !'),
+          h('button', { className: 'btn', onclick: () => { closeModal(); render(); } }, 'Done')));
+    }
+    function one(id) {
+      const x = item(id), kind = x.k, emote = kind === 'emote', wrap = kind === 'wrap', suv = kind === 'body' ? inSuv(id) : false, cars = kind === 'decal' ? carsOf(id) : NONE;
+      const done = new Map(), body = h('div', { className: 'wbody' }), detail = h('div', { className: 'wbody' }), msg = h('p', { css: 'margin:0' }), skip = h('button', { className: 'btn', 'data-next': '1', onclick: forward });
+      let style, order = null, cells = new Map(), at = 0, busyColors = false;
+      const step = total - left.length + 1;
+      function forward() {
+        left.shift(); const kept = done.size > 0 || isUsed();
+        if (data.fresh[id]) { data.fresh[id] = 0; save(); if (!kept) status(x.n + ' skipped.', false, ['Undo', () => { data.fresh[id] = 1; save(); if (modalMount.querySelector('.walk')) { left.unshift(id); one(id); } }]); }
+        render(); next();
+      }
+      const isUsed = () => data.loadouts.some(l => Object.values(l.items).includes(id));
+      const say = () => { const n = done.size; skip.textContent = n || isUsed() ? 'Next' : 'Skip'; skip.className = 'btn' + (n || isUsed() ? ' main' : ''); };
+      const slotsIn = l => emote ? EMOTES : wrap ? WRAPS : kind === 'body' ? [suv ? 'suvbody' : 'body'] : kind === 'decal' ? [['body', 'decal'], ['suvbody', 'suvdecal']].filter(([b]) => l.items[b] && cars.includes(l.items[b])).map(y => y[1]) : [Object.keys(SLOT).find(k => SLOT[k].kinds.includes(kind))];
+      const seenIn = l => slotsIn(l).some(k => l.items[k] === id);
+      const key = t => (t.g || '') + ':' + t.i;
+      const apply = (t, slots) => {
+        if (!tryStill(t)) { status('That loadout changed, so the list was refreshed.'); order = null; list(); return false; }
+        const r = tryWrite(t, slots, id, style); done.set(key(t), r); placed.add(key(t)); doneNew(id); say();
+        status('Added to #' + (t.i + 1) + (t.g ? t.g[0] === '@' ? ', for its ' + t.note : ', for when ' + shortName(t.look) + ' is in' : '') + '.' + (r.off ? ' The ' + r.off + ' decal is for another car, so it was taken off.' : ''), false, ['Undo', () => { back1(t); }]);
+        return true;
+      };
+      const back1 = t => {
+        const r = done.get(key(t)); if (!r) return; r.undo(); done.delete(key(t)); placed.delete(key(t)); if (!done.size && !isUsed()) { data.fresh[id] = 1; save(); }
+        const c = cells.get(key(t)); if (c && c.el.isConnected) { const e = cell(t, c.why); c.el.replaceWith(e); } say(); render();
+      };
+      // One skin in the grid, with what it has now in the corner.
+      function cell(t, why) {
+        const l = tryRead(t), L = lookOf(t.look), slots = slotsIn(l), on = seenIn(l), mine = done.has(key(t)), cur = slots.length === 1 ? item(l.items[slots[0]]) : null, st = cur && l.styles && l.styles[slots[0]] ? styleById(l.items[slots[0]], l.styles[slots[0]]) : null;
+        const minis = slots.length > 1 ? (wrap ? [...new Set(slots.map(k => l.items[k]).filter(Boolean))] : slots.map(k => l.items[k] || '')) : null, full = minis ? minis.filter(Boolean).length : 0;
+        const tileEl = skinTile(L.x, { key: t.look, small: '#' + (t.i + 1) + (t.note ? ' \u00b7 ' + t.note : ''), name: shortName(t.look), rate: false, cls: on ? 'match' : '', title: shortName(t.look) + ' in #' + (t.i + 1), onclick: () => open(t, why) });
+        tileEl.firstChild.append(slots.length === 1 ? h('span', { className: 'now' + (cur ? '' : ' no'), css: cur ? 'background:' + tint(cur) : '' }, cur ? img(st && st.img ? Object.assign({}, cur, { img: st.img }) : cur) : 'Empty') : '');
+        const tl = tileEl.lastChild;
+        if (minis) tl.append(h('span', { className: 'minis' + (wrap ? ' w' : '') }, full ? minis.map(m => h('i', {}, m && item(m) ? img(item(m)) : '')) : h('em', {}, wrap ? 'No wraps yet' : 'No emotes yet')));
+        else tl.append(h('span', { className: 'sb' }, on ? (mine ? 'Has it now' : 'Already has it') : cur ? 'Has ' + cur.n + (st ? ' (' + st.n + ')' : '') : 'Has none'));
+        if (why && !on) tl.append(h('span', { className: 'sb why' }, why));
+        const quick = on ? mine ? h('button', { className: 'btn use on', 'data-unuse': '1', onclick: () => back1(t) }, 'Undo') : h('span', { className: 'use got' }, 'On') :
+          h('button', { className: 'btn use', 'data-use': '1', 'aria-label': (emote ? 'Add to ' : 'Use on ') + shortName(t.look), onclick: () => { if (emote || slots.length > 1 && !(wrap && full < 2)) { open(t, why); return; } if (apply(t, slots)) { const c = cells.get(key(t)); c.el.replaceWith(cell(t, why)); render(); } } }, emote ? 'Add' : 'Use');
+        const el = h('div', { className: 'wtile' }, tileEl, quick); cells.set(key(t), { el, why }); return el;
+      }
+      // Suggested first, best reason first. Then the others by slot. Loadouts that got it by themselves come before both.
+      function sortOut() {
+        const all = tryTargets(trySeason).filter(t => slotsIn(tryRead(t)).length), have = [], good = [], rest = [];
+        for (const t of all) {
+          const l = tryRead(t), slots = slotsIn(l); if (slots.some(k => l.items[k] === id)) { have.push(t); continue; }
+          const m = matchOf(t.look, id, null), cur = emote ? null : l.items[slots[0]], c = cur ? Math.max(0, matchOf(t.look, cur, null).pts) : 0;
+          if (m.pts > .24 && m.why && (!cur || m.pts > c + .08)) good.push({ t, why: m.why + (cur || emote ? '' : ', and the slot is empty'), v: m.pts - c * .6 }); else rest.push(t);
+        }
+        good.sort((a, b) => b.v - a.v || a.t.i - b.t.i); rest.push(...good.splice(24).map(g => g.t)); rest.sort((a, b) => a.i - b.i);
+        return { have, good, rest, all };
+      }
+      function list() {
+        if (!order) order = sortOut(); cells = new Map(); at = 0;
+        const { have, good, rest, all } = order, what = trySeason ? 'seasonal' : 'everyday', part = (title, name, ls, make) => { if (!ls.length) return null; const g = h('div', { className: 'pick wide', 'data-part': name }); fillGrid(g, ls, make); return [h('h2', {}, title), g]; };
+        if (!all.length) fill(body, h('p', {}, kind === 'decal' ? cars.length ? 'This decal is for the ' + cars.map(c => item(c).n).slice(0, 3).join(' or ') + ', and no ' + what + ' loadout has that car. Put the car in a loadout first, or keep this for later.' : 'I can\'t tell which car this decal is for. You can still pick it by hand in a loadout.' : 'You have no ' + what + ' loadouts yet.'));
+        else fill(body, part('Already in', 'have', have, t => cell(t, '')), good.length ? part('Suggested', 'good', good, g => cell(g.t, g.why)) : h('p', { 'data-nogood': '1' }, busyColors ? 'Looking for good matches...' : 'Nothing stands out as a clear match, so here are all of them.'), part(good.length || have.length ? 'Your other ' + what + ' loadouts' : 'Your ' + what + ' loadouts', 'rest', rest, t => cell(t, '')));
+        show(false);
+      }
+      function show(one) { body.style.display = one ? 'none' : ''; detail.style.display = one ? '' : 'none'; if (!one) detail.replaceChildren(); }
+      const goBack = t => { const box = body.closest('.box'); show(false); const c = cells.get(key(t)); if (c && c.el.isConnected) c.el.replaceWith(cell(t, c.why)); if (box) box.scrollTop = at; };
+      // One loadout: what it has now, the new item, and everything else it wears.
+      function open(t, why) {
+        if (!tryStill(t)) { status('That loadout changed, so the list was refreshed.'); order = null; list(); return; }
+        if (notice && notice.act) { notice = null; render(); }   // it would cover the buttons on a phone; a used tile has its own Undo
+        const box = body.closest('.box'); at = box.scrollTop;
+        const l = tryRead(t), slots = slotsIn(l), L = lookOf(t.look), use = ks => { if (apply(t, ks)) { goBack(t); render(); } }, stop = h('button', { className: 'btn', 'data-keep': '1', onclick: () => goBack(t) }, 'Keep it as it is'), small = (k, o) => { const it = item(l.items[k]), s = it && l.styles && l.styles[k] ? styleById(l.items[k], l.styles[k]) : null; return skinTile(it, Object.assign({ key: s && s.key, small: slotName(k), name: it ? it.n + (s ? ' (' + s.n + ')' : '') : 'Empty', rate: false }, o)); };
+        const others = SECTIONS.flatMap(([, ls]) => ls.map(y => y[0])).filter(k => k !== 'outfit' && l.items[k] && !slots.includes(k) && !(/^wrap/.test(k) && k !== 'wrap1'));
+        const head = h('div', { className: 'vhead' }, lookPic(t.look), h('div', {}, h('b', {}, shortName(t.look)), h('p', {}, '#' + (t.i + 1) + (t.note ? ' \u00b7 ' + t.note : '') + (why ? ' \u00b7 ' + why : ''))));
+        let main;
+        if (emote) main = [h('h2', {}, 'Which emote should it replace?'), h('div', { className: 'wheel', role: 'group', 'aria-label': 'Emote wheel' }, EMOTES.map((k, n) => { const it = item(l.items[k]); return h('button', { className: 'wslot' + (l.items[k] === id ? ' on' : ''), 'data-slot': k, css: '--x:' + Math.sin(n * Math.PI / 4).toFixed(3) + ';--y:' + (-Math.cos(n * Math.PI / 4)).toFixed(3) + ';' + (it ? 'background:' + tint(it) : ''), title: it ? it.n : 'Empty', 'aria-label': 'Emote ' + (n + 1) + ': ' + (it ? it.n : 'empty'), onclick: () => use([k]) }, h('span', { className: 'wp' }, it ? img(it) : '+'), h('span', { className: 'wn' }, it ? it.n : 'Empty')); }), h('span', { className: 'whub', css: 'background:' + tint(x) }, img(x))), h('div', { className: 'row2' }, stop)];
+        else if (slots.length > 1) main = [h('h2', {}, wrap ? 'Where should it go?' : 'Which car?'), h('div', { className: 'row2', css: 'margin-bottom:10px' }, h('button', { className: 'btn main', 'data-all': '1', onclick: () => use(slots) }, wrap ? 'On all 7' : 'Both'), stop), h('p', {}, 'Or tap just one to replace it.'), h('div', { className: 'pick' }, slots.map(k => small(k, { onclick: () => use([k]) })))];
+        else { const k = slots[0], cur = item(l.items[k]); main = [h('div', { className: 'duel' }, [[cur, 'Now', small(k, {})], [x, 'New', skinTile(x, { key: style || undefined, small: 'New', rate: false })]].map(([it, t2]) => { const s = t2 === 'Now' ? cur && l.styles && l.styles[k] ? styleById(l.items[k], l.styles[k]) : null : style ? styleById(id, style) : null; return h('div', { className: 'dc' }, h('div', { className: 'dp', css: it ? 'background:' + tint(it) : '' }, it ? img(s && s.img ? Object.assign({}, it, { img: s.img }) : it) : h('span', {}, 'Empty')), h('b', {}, it ? it.n + (s ? ' (' + s.n + ')' : '') : 'Nothing'), h('small', {}, t2)); })),
+          h('div', { className: 'row2 wdo' }, l.items[k] === id ? h('span', {}, 'It\'s already on.') : h('button', { className: 'btn main', 'data-useit': '1', onclick: () => use([k]) }, 'Use it'), stop)]; }
+        fill(detail, head, main, others.length > 0 && [h('h2', {}, 'The rest of this loadout'), h('div', { className: 'pick' }, others.map(k => small(k, { onclick: () => { const it = item(l.items[k]); if (it) viewer(it.img, it.n); } })))]);
+        show(true); box.scrollTop = 0;
+      }
+      // A new skin needs a slot of its own.
+      function outfit() {
+        const at = data.loadouts.map((l, i) => i).filter(i => homeId(data.loadouts[i]) === id || data.loadouts[i].items.outfit === id), e = nextEmpty(true), again = () => { if (at.length || isUsed()) { doneNew(id); placed.add(':' + id); } one(id); };
+        fill(body, h('p', { css: 'font-size:16px;color:#eceef2' }, at.length ? x.n + ' is in ' + at.map(i => '#' + (i + 1)).join(', ') + '.' : 'This is a new skin, so it needs a loadout of its own.'),
+          h('div', { className: 'row2' }, !at.length && e >= 0 && h('button', { className: 'btn main', 'data-empty': '1', onclick: () => { const l = data.loadouts[e], out = isOut(id); setOutfit(l, id); setOut(id, false); gearUp(l); data.fresh[id] = 0; placed.add(':' + id); save(); one(id); render();
+              status(x.n + ' is in #' + (e + 1) + ' now.', false, ['Undo', () => { if (data.loadouts[e].items.outfit === id) data.loadouts[e] = blank(); setOut(id, out); data.fresh[id] = 1; placed.delete(':' + id); save(); if (body.isConnected || modalMount.querySelector('.walk') && left[0] === id) one(id); }]); } }, 'Put it in empty slot #' + (e + 1)),
+            !at.length && h('button', { className: 'btn' + (e >= 0 ? '' : ' main'), 'data-place': '1', onclick: () => placeModal(lookKey(id), again) }, 'Choose a slot'),
+            h('button', { className: 'btn', 'data-rate': '1', onclick: () => quizModal([score(id) ? lookKey(id) : id], { place: true, back: again }) }, 'Rate it by comparing')));
+      }
+      const seasonBtn = (v, t) => h('button', { className: 'chip', 'data-season': String(v), 'aria-pressed': String(trySeason === v), css: trySeason === v ? 'background:#ffd84a' : '', onclick: () => { if (trySeason === v) return; trySeason = v; redo(); } }, t);
+      const chips = h('div', { className: 'chips' }), redo = () => { fill(chips, seasonBtn(false, 'Everyday'), seasonBtn(true, 'Seasonal')); order = null; list(); colors(); body.closest('.box').scrollTop = 0; };
+      const looks = listedGroups(id).length || colorsFor(id).length, tags = [kindName(x), x.s && x.s + ' set', !x.s && x.sr].filter(Boolean).join(' \u00b7 ');
+      const styles = kind !== 'outfit' && looks ? h('details', { className: 'wstyle' }, h('summary', {}, 'Style: ', h('b', {}, 'default')), styleRows(id, () => style === undefined ? bestStyle(id) || '' : style || '', k => { style = k || ''; const s = k && styleById(id, k); styles.querySelector('summary b').textContent = s ? s.n : 'default'; }, true)) : null;
+      modal('scroll walk', h('div', {},
+        h('div', { className: 'wtop' }, h('h3', {}, 'New: ' + x.n), h('button', { className: 'btn x', 'aria-label': 'Close', title: 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))),
+        h('div', { className: 'wcard' }, h('button', { className: 'vpic', 'aria-label': 'See ' + x.n + ' larger', css: 'background:' + tint(x), onclick: () => viewer(x.img, x.n) }, img(x)), h('div', { className: 'wi' }, h('small', {}, (total > 1 ? step + ' of ' + total + ' \u00b7 ' : '') + tags), kind !== 'outfit' && chips),
+          h('div', { className: 'wgo' }, left.length + later.length > 1 && h('button', { className: 'btn', 'data-later': '1', onclick: () => { later.push(left.shift()); next(); } }, 'Later'), skip))), styles, msg, body, detail);
+      msg.remove(); say(); detail.style.display = 'none';
+      if (kind === 'outfit') outfit(); else redo();
+      // The order gets better once the pictures' colors are in. It isn't changed under your finger.
+      function colors() {
+        if (NO_COLOR.has(kind)) return;
+        const season = trySeason, need = [id, ...tryTargets(season).flatMap(t => { const l = tryRead(t), s = slotsIn(l); return [t.look, ...(s.length === 1 && l.items[s[0]] ? [l.items[s[0]]] : [])]; })]; if (!needColors(need).length || colorsFail) return;
+        const box = body.closest('.box'); busyColors = true; const p = body.querySelector('[data-nogood]'); if (p) p.textContent = 'Looking for good matches...';
+        fetchColors(need, null, () => !body.isConnected).then(() => { if (!body.isConnected || season !== trySeason) return; busyColors = false; if (box.scrollTop < 60 && !done.size && detail.style.display === 'none') { order = null; list(); } else { const p2 = body.querySelector('[data-nogood]'); if (p2) p2.textContent = 'Here are all of them.'; } });
+      }
+    }
   }
 
   function autoFillModal() {
@@ -3357,7 +3637,7 @@
       try {
         const j = JSON.parse(await file.files[0].text());
         if (!j || !Array.isArray(j.loadouts)) throw new Error('not a loadout backup');
-        const ls = j.loadouts.slice(0, SLOTS).map(x => ({ name: String(x.name || ''), tags: Array.isArray(x.tags) ? x.tags.map(String) : [], items: Object.fromEntries(Object.entries(x.items || {}).filter(([k]) => SLOT[k]).map(([k, v]) => [k, String(v).toLowerCase()])), styles: Object.fromEntries(Object.entries(x.styles || {}).filter(([k]) => SLOT[k] || k === 'was').map(([k, v]) => [k, k === 'was' ? String(v) : String(v).toLowerCase()])) }));
+        const ls = j.loadouts.slice(0, SLOTS).map(x => ({ name: String(x.name || ''), tags: Array.isArray(x.tags) ? x.tags.map(String) : [], items: Object.fromEntries(Object.entries(x.items || {}).filter(([k]) => SLOT[k]).map(([k, v]) => [k, String(v).toLowerCase()])), styles: Object.fromEntries(Object.entries(x.styles || {}).filter(([k]) => SLOT[k] || k === 'was').map(([k, v]) => [k, k === 'was' ? String(v) : String(v).toLowerCase()])), ...(x.todo && typeof x.todo === 'object' ? { todo: Object.fromEntries(Object.entries(x.todo).filter(([k]) => SLOT[k]).map(([k, v]) => [k, String(v).toLowerCase()])) } : {}) }));
         while (ls.length < SLOTS) ls.push(blank());
         data.loadouts = ls;
         if (j.ratings && typeof j.ratings === 'object') data.ratings = Object.fromEntries(Object.entries(j.ratings).filter(([, v]) => v >= 1 && v <= 10).map(([k, v]) => [k.toLowerCase(), Math.round(v)]));
@@ -3373,6 +3653,9 @@
         if (j.swaps) { data.swaps = {}; for (const k in j.swaps) applyFlat('w:' + k, j.swaps[k] || '-'); }
         if (j.ranks) { data.ranks = {}; for (const k in j.ranks) applyFlat('o:' + k, JSON.stringify([j.ranks[k].n, j.ranks[k].keys, j.ranks[k].rest, j.ranks[k].at])); }
         if (j.archive) data.archive = {}; flatKeys(j.archive, 'a');
+        if (j.fresh && typeof j.fresh === 'object') { data.fresh = {}; for (const k in j.fresh) applyFlat('u:' + k.toLowerCase(), j.fresh[k] ? '1' : '0'); }
+        if (j.tailor && typeof j.tailor === 'object') { data.tailor = {}; for (const k in j.tailor) applyFlat('t:' + k.toLowerCase(), j.tailor[k] || '-'); }
+        if (j.fit && typeof j.fit === 'object') { data.fit = {}; for (const k in j.fit) if (j.fit[k]) applyFlat('i:' + k.toLowerCase(), JSON.stringify([j.fit[k].look, j.fit[k].note])); }
         if (j.pal && typeof j.pal === 'object') { data.pal = {}; for (const k in j.pal) applyFlat('p:' + k.toLowerCase(), String(j.pal[k])); }
         if (j.gear && typeof j.gear === 'object') { data.gear = {}; for (const k in j.gear) if (j.gear[k]) applyFlat('m:' + k.toLowerCase(), JSON.stringify([j.gear[k].at, j.gear[k].name, j.gear[k].items, j.gear[k].styles])); }
         if (j.version >= 3) applyFlat('g:seasonal', j.seasonal ? JSON.stringify([j.seasonal.season, j.seasonal.year, j.seasonal.skip || '']) : null);
@@ -3384,7 +3667,7 @@
       h('textarea', { readOnly: true, value: text || 'No loadouts set up yet.', 'aria-label': 'Loadout list' }),
       h('div', { className: 'row2' },
         h('button', { className: 'btn main', onclick: () => {
-          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ version: 3, exported: new Date().toISOString(), loadouts: data.loadouts, ratings: data.ratings, seasons: data.seasons, noStyle: data.noStyle, pal: data.pal, duels: data.duels, skipped: data.skipped, ranks: data.ranks, swaps: data.swaps, shuffle: data.shuffle, favs: data.favs, out: data.out, extra: data.extra, gear: data.gear, archive: data.archive, seasonal: data.seasonal }, null, 1)], { type: 'application/json' })), download: 'fortnite-loadouts.json' });
+          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ version: 3, exported: new Date().toISOString(), loadouts: data.loadouts, ratings: data.ratings, seasons: data.seasons, noStyle: data.noStyle, pal: data.pal, fresh: data.fresh, tailor: data.tailor, fit: data.fit, duels: data.duels, skipped: data.skipped, ranks: data.ranks, swaps: data.swaps, shuffle: data.shuffle, favs: data.favs, out: data.out, extra: data.extra, gear: data.gear, archive: data.archive, seasonal: data.seasonal }, null, 1)], { type: 'application/json' })), download: 'fortnite-loadouts.json' });
           root.append(a); a.click(); a.remove();
         } }, 'Download backup'),
         h('button', { className: 'btn', onclick: () => file.click() }, 'Restore from file'), file,
