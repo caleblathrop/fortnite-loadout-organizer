@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      6.0
+// @version      6.1
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -83,11 +83,11 @@
     ['Emotes', [1, 2, 3, 4, 5, 6, 7, 8].map(n => ['emote' + n, 'Emote ' + n, ['emote', 'emoji', 'spray', 'toy']])],
     ['Sidekick', [['sidekick', 'Sidekick', ['sidekick']]]],
     ['Wraps', [1, 2, 3, 4, 5, 6, 7].map(n => ['wrap' + n, 'Wrap ' + n, ['wrap']])],
-    ['Lobby', [['music', 'Music', ['music']], ['loading', 'Loading Screen', ['loadingscreen']], ['banner', 'Banner Icon', ['banner']]]],
+    ['Lobby', [['banner', 'Banner Icon', ['banner']], ['music', 'Music', ['music']], ['loading', 'Loading Screen', ['loadingscreen']]]],
     ['Sports Car', [['body', 'Body', ['body']], ['decal', 'Decal', ['decal']], ['wheels', 'Wheels', ['wheel']], ['trail', 'Trail', ['trail']], ['boost', 'Boost', ['boost']]]],
     ['SUV / Truck', [['suvbody', 'SUV Body', ['body']], ['suvdecal', 'SUV Decal', ['decal']], ['suvwheels', 'SUV Wheels', ['wheel']], ['suvtrail', 'SUV Trail', ['trail']], ['suvboost', 'SUV Boost', ['boost']]]],
-    ['Instruments', [['guitar', 'Guitar', ['guitar']], ['bass', 'Bass', ['bass']], ['drums', 'Drums', ['drum']], ['mic', 'Microphone', ['mic']],
-      ['keytar', 'Keytar', ['keytar']]]]
+    ['Instruments', [['bass', 'Bass', ['bass']], ['guitar', 'Guitar', ['guitar']], ['drums', 'Drums', ['drum']], ['keytar', 'Keytar', ['keytar']],
+      ['mic', 'Microphone', ['mic']]]]
   ];
   const SLOT = {};
   SECTIONS.forEach(([sec, list]) => list.forEach(([key, label, kinds]) => { SLOT[key] = { key, label, kinds, sec }; }));
@@ -127,6 +127,7 @@
   data.pal = data.pal || {};              // car item -> its palette, for the ones you corrected (see carPalette)
   data.fresh = data.fresh || {};          // new item -> 1 until you use it or skip it, then 0
   data.tailor = data.tailor || {};        // outfit id -> the season its look is set to now, for skins whose look changes by season. '1': marked but never worn, '': not marked
+  data.mine = data.mine || {};            // gear id -> names of styles you added yourself
   data.fit = data.fit || {};              // 'winter>id' -> { look, note }: how that skin looks that season. Its items are in data.gear, under '@winter>id'
   data.gear = data.gear || {};            // look -> { at, name, items, styles }: what a skin had when it last left your loadouts
   data.duels = data.duels || {};          // 'a~b' -> which one you picked
@@ -152,12 +153,17 @@
   const JOIN = '&&', isGear = id => { const it = item(id); return !!it && it.k !== 'outfit'; }, groupCache = new WeakMap();
   const groupsOf = id => { const a = listedGroups(id), b = colorsFor(id); return !b.length ? a : a.length ? [...a, ...b] : b; };
   function listedGroups(id) {
-    const it = item(id); if (!it || !it.v) return NONE;
+    const own = data.mine[id], it = item(id); if (!it || !it.v && !own) return NONE;
+    if (own && own.length && it.k !== 'outfit') { const a = it.v ? listed(id, it) : NONE; return [...a, { name: a.length ? 'Added by you' : 'Style', first: 'Default', pic: '', list: own.map(n => ({ key: styleKey(id, 'own', n), c: 'Style', n, img: '', sw: '' })) }]; }
+    return it.v ? listed(id, it) : NONE;
+  }
+  function listed(id, it) {
     let all = groupCache.get(it);
-    if (!all) groupCache.set(it, all = it.v.map(ch => ({ name: nice(ch.l || ch.c).replace(/^./, m => m.toUpperCase()), first: ch.d ? nice(ch.d) : 'Default', list: ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.l || ch.c), n: nice(o.n), img: o.sw || !o.im ? '' : /^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im, sw: o.sw ? o.im : '' })) })));
+    if (!all) groupCache.set(it, all = it.v.map(ch => ({ name: nice(ch.l || ch.c).replace(/^./, m => m.toUpperCase()), first: ch.d ? nice(ch.d) : 'Default', pic: ch.di || '', list: ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.l || ch.c), n: nice(o.n), img: o.sw || !o.im ? '' : /^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im, sw: o.sw ? o.im : '' })) })));
     if (all.length > 1 && !all.named) {   // the same name in two choices, like Thorn as the top and the bottom blade: say which one
       const seen = {}; for (const g of all) for (const n of new Set([g.first, ...g.list.map(x => x.n)])) seen[n] = (seen[n] || 0) + 1;
       for (const g of all) for (const x of g.list) if (seen[x.n] > 1) x.full = g.name + ' ' + x.n;
+      for (const g of all) for (const x of g.list) if (/^(on|off)$/i.test(x.n)) x.full = g.name + ' ' + x.n;
       all.named = true;
     }
     return all;
@@ -169,21 +175,28 @@
   const GG_KINDS = new Set(['guitar', 'bass', 'drum', 'mic', 'keytar', 'body']), GG_SEEN = 25906;
   const GG_STYLED = new Set('25325 24305 23898 23897 23899 23680 23681 23807 23808 23324 23266 22698 22700 22699 22594 22518 21922 21924 21923 21702 21703 21495 21562 21497 21040 21039 20340 20015 19599 19596 19601 19192 19193 18734 18731 18730 18728 17644 17643 17648 17645 17451 16250 16249 16262 15116 14646 12660 12659 12658 12076 11948 11507 11785 11784 11680 11496 11252 11250 11139 11147 11136 11129 11126 11133 11145 11141 23376 21199 15695 14856 12667'.split(' ').map(Number));
   let ggStyles = get('lo.ggStyles', null) || {}, ggBusy = null, ggAsk = null, ggNums = null, ggFail = 0, ggCat = null;   // id -> { n, at, v } with v null for none
-  function ggApply() { for (const id in ggStyles) { const it = catalog && catalog[id], s = ggStyles[id]; if (it && s && s.v && !it.v) { it.v = s.v; groupCache.delete(it); styleCache.delete(it); } } }
-  const ggWaiting = id => { const it = item(id), s = ggStyles[id]; return !!it && GG_KINDS.has(it.k) && !it.v && !(s && (s.v || s.n <= GG_SEEN || Date.now() - s.at < 14 * 864e5)); };
-  // What one page says: how many styles, their pictures, and the name of number n.
+  function ggApply() { for (const id in ggStyles) { const it = catalog && catalog[id], s = ggStyles[id]; if (it && s && s.v && (!it.v || it.gg && it.v !== s.v)) { it.v = s.v; it.gg = 1; groupCache.delete(it); styleCache.delete(it); } } }
+  const ggWaiting = id => { const it = item(id), s = ggStyles[id]; return !!it && GG_KINDS.has(it.k) && (!it.v || !!it.gg) && !(s && (s.r === 2 || !s.v && !GG_STYLED.has(s.n)) && (s.v || s.n <= GG_SEEN || Date.now() - s.at < 14 * 864e5)); };   // r: read by groups, since 6.1
+  // What one page says: its style pictures, in groups. Each group has a line above it like "Paint (Gold)": its name, and the style on show.
   function ggRead(html, num, n) {
-    const doc = new DOMParser().parseFromString(html, 'text/html'), pics = {}; let first = null;
-    for (const im of doc.querySelectorAll('img')) { const m = String(im.getAttribute('src') || im.getAttribute('data-src') || '').match(new RegExp('/img/items/' + num + '/style-(\\d+)\\.')); if (m) { pics[+m[1]] = new URL(im.getAttribute('src') || im.getAttribute('data-src'), 'https://fortnite.gg/').href; first = first || im; } }
-    let label = '', name = '', e = first;
-    for (let i = 0; i < 5 && e && !label; i++, e = e.parentElement) {
-      const p = e.previousElementSibling; if (!p || p.querySelector('img') || !p.textContent.trim() || p.tagName === 'IMG') continue;
-      const kid = [...p.children].filter(x => x.textContent.trim()).pop(), all = p.textContent.replace(/\s+/g, ' ').trim(), own = kid && all !== kid.textContent.replace(/\s+/g, ' ').trim() ? kid.textContent : '';
-      const m = all.match(/^(.*?)\s*\((.*)\)$/);
-      if (m) { label = m[1]; name = m[2]; } else if (own) { name = own; label = all.slice(0, all.lastIndexOf(own.replace(/\s+/g, ' ').trim())); } else { label = 'Style'; name = all; }
+    const doc = new DOMParser().parseFromString(html, 'text/html'), pics = {}, hints = {}, groups = [], tidy = t => String(t || '').replace(/\s+/g, ' ').trim().replace(/^\(|\)$/g, '').trim(); let last = null;
+    for (const im of doc.querySelectorAll('img')) {
+      const src = String(im.getAttribute('src') || im.getAttribute('data-src') || ''), m = src.match(new RegExp('/img/items/' + num + '/style-(\\d+)\\.')); if (!m || pics[+m[1]]) continue;
+      const k = +m[1]; pics[k] = new URL(src, 'https://fortnite.gg/').href; let line = null, e = im;
+      for (let i = 0; i < 5 && e && !line; i++, e = e.parentElement) { const p = e.previousElementSibling; if (p && p.tagName !== 'IMG' && !p.querySelector('img') && p.textContent.trim()) line = p; }
+      for (const x of [im, im.parentElement]) for (const a of x ? x.attributes : []) if (!hints[k] && /^(title|alt|aria-label|data-(name|title|label|style-?name))$/.test(a.name) && /[a-z]/i.test(a.value) && a.value.length < 50) hints[k] = tidy(a.value);
+      if (!groups.length || line !== last) { groups.push({ line, ks: [] }); last = line; }
+      groups[groups.length - 1].ks.push(k);
     }
-    const tidy = t => t.replace(/\s+/g, ' ').trim().replace(/^\(|\)$/g, '').trim();
-    return { pics, label: /\btier$/i.test(tidy(label)) ? 'Tier' : tidy(label) || 'Style', name: tidy(name) || (n === 1 ? '' : 'Style ' + n) };
+    for (const g of groups) {
+      let label = '', name = ''; const p = g.line;
+      if (p) {
+        const kid = [...p.children].filter(x => x.textContent.trim()).pop(), all = p.textContent.replace(/\s+/g, ' ').trim(), own = kid && all !== kid.textContent.replace(/\s+/g, ' ').trim() ? kid.textContent : '', m = all.match(/^(.*?)\s*\((.*)\)$/);
+        if (m) { label = m[1]; name = m[2]; } else if (own) { name = own; label = all.slice(0, all.lastIndexOf(own.replace(/\s+/g, ' ').trim())); } else { label = 'Style'; name = all; }
+      }
+      g.label = /\btier$/i.test(tidy(label)) ? 'Tier' : tidy(label) || 'Style'; g.name = tidy(name);
+    }
+    return { pics, hints, groups, tagged: !!doc.querySelector('a[href*="tag=styles"]') };
   }
   async function ggPage(num, n) {
     const r = await fetch('/cosmetics?id=' + num + (n > 1 ? '-' + n : ''), { credentials: 'include' }); if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -196,11 +209,23 @@
     im.onerror = () => { clearTimeout(stop); done(false); }; im.src = url;
   });
   async function ggLookUp(id) {
-    const num = ggNums[id]; if (!num) { ggStyles[id] = { n: 1e9, at: Date.now(), v: null }; return; }
-    if (num <= GG_SEEN && !GG_STYLED.has(num)) { ggStyles[id] = { n: num, at: Date.now(), v: null }; return; }
-    const one = await ggPage(num, 1), ks = Object.keys(one.pics).map(Number).filter(k => k > 1).sort((a, b) => a - b), o = [];
-    for (const k of ks) o.push(Object.assign({ t: 'gg' + k, n: (await ggPage(num, k)).name, im: one.pics[k] }, await ggFlat(one.pics[k]) && { sw: 1 }));
-    ggStyles[id] = { n: num, at: Date.now(), v: o.length ? [{ c: 'Style', l: one.label, d: one.name || 'Default', o }] : null };
+    const num = ggNums[id]; if (!num) { ggStyles[id] = { n: 1e9, at: Date.now(), r: 2, v: null }; return; }
+    if (num <= GG_SEEN && !GG_STYLED.has(num)) { ggStyles[id] = { n: num, at: Date.now(), r: 2, v: null }; return; }
+    const one = await ggPage(num, 1), v = [], it = item(id);
+    for (const [gi, g] of one.groups.entries()) {
+      const [k0, ...ks] = g.ks, o = [];
+      for (const k of ks) {
+        let n = one.hints[k] || '';
+        // Only the first group's styles have a page that names them. A switch says itself what the other one is.
+        if (!n && !gi) n = ((await ggPage(num, k)).groups[0] || {}).name;
+        if (!n && ks.length === 1) n = /^on$/i.test(g.name) ? 'Off' : /^off$/i.test(g.name) ? 'On' : '';
+        o.push(Object.assign({ t: 'gg' + k, n: n || 'Style ' + (g.ks.indexOf(k) + 1), im: one.pics[k] }, await ggFlat(one.pics[k]) && { sw: 1 }));
+      }
+      if (o.length) v.push(Object.assign({ c: 'Style', l: g.label, d: g.name || 'Default', o }, !await ggFlat(one.pics[k0]) && { di: one.pics[k0] }));
+    }
+    // Marked there as having styles but without any pictures: James's ESP Snakebyte, Kirk's "Greeny" and The Grand Olympus. All three have this one choice.
+    if (!v.length && one.tagged && it && it.k !== 'body') v.push({ c: 'Style', l: 'Style', d: 'Default', o: [{ t: 'nofx', n: 'No Idle FX', im: '' }] });
+    ggStyles[id] = { n: num, at: Date.now(), r: 2, v: v.length ? v : null };
   }
   // Goes through what's still missing, a couple at a time. Runs while the organizer is open; whatever is left goes next time.
   // ask: { id, then } for one that's needed right now.
@@ -348,6 +373,7 @@
     for (const k in data.pal) f['p:' + k] = data.pal[k];
     for (const k in data.fresh) f['u:' + k] = data.fresh[k] ? '1' : '0';
     for (const k in data.tailor) f['t:' + k] = data.tailor[k] || '-';
+    for (const k in data.mine) if (data.mine[k].length) f['b:' + k] = JSON.stringify(data.mine[k]);
     for (const k in data.fit) f['i:' + k] = JSON.stringify([data.fit[k].look || '', data.fit[k].note || '']);
     for (const k in data.swaps) f['w:' + k] = data.swaps[k] || '-';
     for (const k in data.skipped) f['k:' + k] = String(data.skipped[k]);
@@ -370,6 +396,7 @@
     else if (t === 'p') { if (v == null) delete data.pal[id]; else if (/^[bsn]p?$/.test(v)) data.pal[id] = v; }
     else if (t === 'u') { if (v == null) delete data.fresh[id]; else data.fresh[id] = v === '1' ? 1 : 0; }
     else if (t === 't') { if (v == null) delete data.tailor[id]; else data.tailor[id] = v === '1' || SEASONS.includes(v) ? v : ''; }
+    else if (t === 'b') { if (v == null) delete data.mine[id]; else try { const a = JSON.parse(v); if (Array.isArray(a)) data.mine[id] = a.map(String).slice(0, 20); } catch (e) { /* skip */ } }
     else if (t === 'i') { if (v == null) delete data.fit[id]; else try { const [look, note] = JSON.parse(v); data.fit[id] = { look: String(look || ''), note: String(note || '') }; } catch (e) { /* skip */ } }
     else if (t === 'e') { if (v == null) delete data.extra[id]; else data.extra[id] = 1; }
     else if (t === 'x') { if (v == null) delete data.out[id]; else data.out[id] = 1; }
@@ -495,7 +522,7 @@
   }
   function mergeTab(other) {
     if (!other || !Array.isArray(other.loadouts) || !other.mt) return { changed: false, newer: true };
-    const mine = data; data = Object.assign({ ratings: {}, seasons: {}, noStyle: {}, skipped: {}, ranks: {}, swaps: {}, shuffle: null, favs: {}, out: {}, extra: {}, gear: {}, pal: {}, fresh: {}, tailor: {}, fit: {}, duels: {}, archive: {}, seasonal: null }, other);
+    const mine = data; data = Object.assign({ ratings: {}, seasons: {}, noStyle: {}, skipped: {}, ranks: {}, swaps: {}, shuffle: null, favs: {}, out: {}, extra: {}, gear: {}, pal: {}, fresh: {}, tailor: {}, fit: {}, mine: {}, duels: {}, archive: {}, seasonal: null }, other);
     let f; try { f = flat(); } finally { data = mine; }
     return mergeIn(f, other.mt);
   }
@@ -905,8 +932,12 @@
   .thumb{width:42px;height:42px;border-radius:8px;flex:none;background:var(--btn);overflow:hidden}.thumb img{width:100%;height:100%;object-fit:cover;display:block}
   .rn{flex:1;min-width:0}.rn b,.rn span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rn b{font-weight:600}
   .rn span{font-size:12.5px;color:var(--dim)}.empty .rn b{color:#7d8492;font-weight:400}.rn .warn{color:#ffb4aa}
-  .secs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-flow:row dense;gap:16px 8px;margin-top:16px;max-width:1120px}.sec{grid-column:1/-1;min-width:0}.sec[data-sec=Sidekick]{grid-column:span 1}.sec[data-sec=Lobby]{grid-column:span 3}
-  .sec .tiles{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;max-width:none}.sec[data-sec=Sidekick] .tiles{grid-template-columns:minmax(0,1fr)}.sec[data-sec=Lobby] .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.sec[data-sec*=Car] .tiles,.sec[data-sec*=SUV] .tiles,.sec[data-sec=Instruments] .tiles{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .secs{display:flex;flex-direction:column;gap:20px;margin-top:16px;max-width:1120px}.sec{min-width:0}
+  .sec .tiles{grid-template-columns:repeat(auto-fill,minmax(116px,136px));gap:10px;max-width:none}
+  .ewheel{position:relative;width:min(540px,100%);aspect-ratio:1;user-select:none}.wc{position:absolute}.wc>.wtile{position:absolute;inset:0}.wc .tile{position:absolute;inset:0;clip-path:var(--clip);border:0;border-radius:0;background:var(--c);justify-content:center;align-items:center;padding:0 9% var(--b,0)}.wc .tile:hover,.wc .tile:focus-visible{filter:brightness(1.16);outline:0}.wc .tile.on{background:#27794a}.wc .tile.gone{background:#7c4039}
+  .ewheel .wc .pic{background:none!important;width:var(--p,56%);height:56%;aspect-ratio:auto;flex:none}.wc .pic img{object-fit:contain}.wc .badge,.wc .rate{display:none}.ewheel .wc .tl{min-height:0;padding:0;flex:none;width:var(--w,100%);transform:translateX(calc(var(--s,0%) * 1.5));text-align:center;color:#fff}.wc .pic,.wc .nm,.wc .tl small{color:#fff}.wc .tl small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.wc .nm{font-size:12px;line-height:1.15;font-weight:600;text-shadow:0 1px 3px #0009}
+  .wno{position:absolute;left:0;right:0;bottom:0;display:none}.wc .ex{left:calc(50% + 12px);right:auto;top:8%}
+  .ehub{position:absolute;left:27%;top:27%;width:46%;height:46%;border-radius:50%;display:grid;place-content:center;justify-items:center;text-align:center;gap:2px;pointer-events:none}.ehub b{font-size:30px;line-height:1.1}.ehub span{color:var(--soft);font-size:13.5px;max-width:170px}.ehub .hubpic{width:110px;height:110px;border-radius:50%;overflow:hidden;border:3px solid var(--gold)}.hubpic img{width:100%;height:100%;object-fit:contain;display:block}
   .sec .sech{margin:0 0 7px;min-height:22px;justify-content:flex-start;gap:4px 14px}.sec h2{flex:1;white-space:nowrap}.sec .pic{height:auto;aspect-ratio:1.12}.sec .tl{min-height:44px;padding:5px 7px 6px;font-size:11.5px}.sec .tl small{font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.02em}
   .lnk{color:#9fc7ea;font-size:12.5px;font-weight:600;padding:2px 0;white-space:nowrap}.jump{display:none}
   .tabs{display:flex;gap:4px;background:var(--btn);border-radius:10px;padding:4px}.tabs button{flex:1 1 auto;padding:8px 6px;border-radius:7px;font-weight:600;color:var(--soft)}.tabs button[aria-pressed=true]{background:var(--gold);color:var(--ink)}
@@ -927,8 +958,6 @@
   .use{margin-top:5px;text-align:center}.use.on{background:#24452f;color:#c9f2d6}.use.got{padding:8px 13px;line-height:20px;color:#8fd3a5;font-weight:700}.why{color:#e9d489}
   .minis{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-top:5px}.minis i{display:block;aspect-ratio:1;border-radius:4px;background:var(--btn);overflow:hidden}.minis img{width:100%;height:100%;object-fit:contain;display:block}.minis em{grid-column:1/-1;color:var(--dim);font-size:11px;font-style:normal}
   .walk .dp{height:min(30vh,240px)}.walk .duel{margin-top:4px}.walk .dc{text-align:center}.wdo{justify-content:center;margin:14px 0}
-  .wheel{position:relative;width:min(430px,100%);aspect-ratio:1;margin:6px auto 14px;--r:38%}.wslot{position:absolute;width:23%;aspect-ratio:1;left:calc(50% + var(--r)*var(--x));top:calc(50% + var(--r)*var(--y));transform:translate(-50%,-50%);border-radius:50%;border:2px solid var(--line);background:var(--card);padding:0;overflow:hidden;display:block}.wslot.on{border-color:#5fd08a}.wslot:hover{border-color:var(--gold)}
-  .wp{display:grid;place-items:center;height:100%;color:var(--dim);font-size:26px}.wp img{width:100%;height:100%;object-fit:contain;display:block}.wn{position:absolute;left:0;right:0;bottom:0;padding:2px 9% 11%;background:#000a;color:#fff;font-size:10px;line-height:1.15;text-align:center;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:46%}.whub{position:absolute;left:50%;top:50%;width:27%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;overflow:hidden;border:3px solid var(--gold)}.whub img{width:100%;height:100%;object-fit:contain;display:block}
   .none{padding:34px 16px;text-align:center;color:var(--dim)}
 
   .ed{overflow:auto;overscroll-behavior:contain;contain:layout paint}
@@ -978,7 +1007,7 @@
   .pts{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:7px;max-width:640px}.pt{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;min-width:0;padding:0 0 5px;border-radius:10px;border:2px solid var(--line);background:var(--card);overflow:hidden;text-align:center}.pt i{display:block;height:36px}.pt span{display:block;padding:4px 3px 0;font-size:11.5px;line-height:1.25}.pt[aria-pressed=true]{border-color:var(--gold)}
   .pts.strip{display:flex;overflow-x:auto;max-width:none;padding:4px 3px 8px;overscroll-behavior-x:contain}.sws.strip{grid-template-columns:repeat(7,36px);width:max-content;max-width:100%;max-height:318px;overflow:hidden auto;padding:4px 10px 4px 4px}.strip .pt{flex:none;width:82px}
   .dots{position:absolute;right:5px;bottom:5px;display:flex;gap:3px}.dots i{width:17px;height:17px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #0008}
-  .stile{width:96px;border-radius:10px;background:var(--card);border:2px solid var(--line);text-align:left;overflow:hidden}.stile[aria-pressed=true]{border-color:var(--gold)}
+  .sp b{display:grid;place-items:center;height:100%;font-size:26px;color:var(--soft)}.stile{width:96px;border-radius:10px;background:var(--card);border:2px solid var(--line);text-align:left;overflow:hidden}.stile[aria-pressed=true]{border-color:var(--gold)}
   .stile span{display:block}.stile .sp{height:68px;background:var(--btn)}.stile .sp img{width:100%;height:100%;object-fit:contain}
   .stile .sn{padding:4px 7px 0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stile .sr{padding:0 7px 5px;font-size:11.5px;color:var(--gold)}
   .viewer{position:fixed;inset:0;z-index:2147483647;background:rgba(8,9,12,.95);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
@@ -1005,9 +1034,6 @@
     .btn:hover:not(:disabled){background:var(--btn2)}.btn.main:hover:not(:disabled){background:#ffe27a}.chip:hover{filter:brightness(1.18)}.menu button:hover:not(:disabled){background:#363c49}
     .row:hover:not([aria-current=true]){background:#1d2028}.tile:hover:not(:disabled),.stile:hover{border-color:var(--gold)}button.dp:hover{outline-color:var(--gold)}
     .list,.ed,.box,textarea{scrollbar-width:thin;scrollbar-color:#454c5a transparent}
-  }
-  @media(min-width:1001px){
-    .secs{grid-template-columns:repeat(8,minmax(0,1fr));grid-auto-flow:row;gap:18px 10px}.sec,.sec[data-sec=Sidekick],.sec[data-sec=Lobby]{grid-column:span var(--n)}.sec .tiles,.sec[data-sec] .tiles{grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:10px}.sec[data-sec=Sidekick] h2{overflow:hidden;text-overflow:ellipsis}
   }
   @media(min-width:1240px){
     .edbody{grid-template-columns:minmax(0,1fr) clamp(260px,23vw,380px)}
@@ -1038,6 +1064,7 @@
     .editing .ed{transform:none;visibility:visible;transition:transform .2s ease-out}
     .oned .top,.oned .bars{display:none}.only-ph{display:block}.head{padding:8px 8px;gap:7px}
     .head{flex-wrap:wrap;border-bottom:1px solid var(--line)}.head input[type=text]{min-width:0;width:0}.jump{display:flex;flex:1 1 100%;gap:5px}.jump button{flex:1 1 auto;min-height:36px;padding:7px 3px;border-radius:8px;background:var(--btn);font-size:13px;font-weight:600;color:#ced3dd}.jump button:active{background:var(--btn2)}
+    .secs{gap:16px}.sec .tiles{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.sec[data-sec*=Car] .tiles,.sec[data-sec*=SUV] .tiles,.sec[data-sec=Instruments] .tiles{grid-template-columns:repeat(5,minmax(0,1fr))}.ewheel{max-width:400px;margin:0 auto}.wc .nm{font-size:10px}.ehub b{font-size:24px}.ehub .hubpic{width:84px;height:84px}
     .lnk{font-size:13.5px;padding:8px 0}.sec .sech{min-height:34px;margin-bottom:5px}.sec .tl{font-size:11px;padding:4px 5px 5px;min-height:40px}.sec .tl small{font-size:9.5px}.sec .sb{font-size:10px}.sec .rate,.sec .badge{font-size:10px;padding:0 5px}.sec .tile{border-width:1.5px}
     .sheet>.btn{padding:9px 15px}.recent small{font-size:12.5px}.tools{grid-template-columns:1fr 1fr 46px}.menu{max-height:calc(100dvh - 76px);overflow:auto;width:min(310px,calc(100vw - 16px))}.chips.seas .chip{padding:8px 10px;font-size:13px}.tabs button{padding:11px 4px;font-size:14px}.head input[type=text]{flex:1 1 0;padding:9px 10px}
     .edbody{display:flex;flex-direction:column;padding:12px 10px 26px}.acts{margin-top:0}
@@ -1335,7 +1362,25 @@
   // Every slot of a loadout, with sections side by side where they fit. skip leaves the outfit out.
   function slotGrid(make, extra, skip) {
     return h('div', { className: 'secs' }, SECTIONS.map(([sec, ls]) => { const list = skip ? ls.filter(([k]) => k !== 'outfit') : ls, x = extra ? extra(sec, list).filter(Boolean) : NONE;
-      return h('section', { className: 'sec', 'data-sec': sec, css: '--n:' + list.length }, h('div', { className: 'sech' }, h('h2', {}, sec), x), h('div', { className: 'tiles' }, list.map(([key]) => { const e = make(key), n = /^suv/.test(key) && e.querySelector('.tl small'); if (n) n.textContent = n.textContent.replace(/^SUV /, ''); return e; }))); }));
+      const cells = list.map(([key]) => { const e = make(key), n = /^suv/.test(key) && e.querySelector('.tl small'); if (n) n.textContent = n.textContent.replace(/^SUV /, ''); return e; });
+      return h('section', { className: 'sec', 'data-sec': sec }, h('div', { className: 'sech' }, h('h2', {}, sec), x), sec === 'Emotes' ? emoteWheel(cells) : h('div', { className: 'tiles' }, cells)); }));
+  }
+  // The eight pieces of the wheel, as in Fortnite: 1 at the top, then clockwise. Worked out once, in parts of the wheel's width.
+  const WEDGES = (() => {
+    const R = .5, r = .285, gap = .008, c = .024, pad = d => Math.asin(gap / d), pt = (d, a) => [.5 + d * Math.sin(a), .5 - d * Math.cos(a)];
+    const arc = (d, a, b) => Array.from({ length: 13 }, (_, i) => pt(d, a + (b - a) * i / 12)), bend = (p, q, s) => [1, 2, 3, 4].map(i => { const t = i / 5; return [0, 1].map(z => (1 - t) * (1 - t) * p[z] + 2 * t * (1 - t) * q[z] + t * t * s[z]); });
+    return [0, 1, 2, 3, 4, 5, 6, 7].map(n => {
+      const a = (n - .5) * Math.PI / 4, b = (n + .5) * Math.PI / 4, side = (d, s) => pt(d, s ? b - pad(d) : a + pad(d)), out = arc(R, a + pad(R) + c / R, b - pad(R) - c / R), inn = arc(r, b - pad(r) - c / r, a + pad(r) + c / r);
+      const ps = [...out, ...bend(out[12], side(R, 1), side(R - c, 1)), side(R - c, 1), side(r + c, 1), ...bend(side(r + c, 1), side(r, 1), inn[0]), ...inn, ...bend(inn[12], side(r, 0), side(r + c, 0)), side(r + c, 0), side(R - c, 0), ...bend(side(R - c, 0), side(R, 0), out[0])];
+      const xs = ps.map(p => p[0]), ys = ps.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys), w = Math.max(...xs) - x, t = Math.max(...ys) - y, pc = v => (v * 100).toFixed(2) + '%', mix = (1 + Math.sin(n * Math.PI / 4)) / 2, hue = (p, q) => Math.round(p + (q - p) * mix);
+      return 'left:' + pc(x) + ';top:' + pc(y) + ';width:' + pc(w) + ';height:' + pc(t) + (n % 2 ? ';--s:' + ({ 1: 11, 3: -13, 5: 13, 7: -11 })[n] + '%;--w:62%;--b:' + (n === 3 || n === 5 ? '15%' : '0') : n % 4 ? ';--p:84%' : '') + ';--c:rgb(' + [hue(66, 40), hue(88, 106), hue(178, 208)] + ');--clip:polygon(' + ps.map(p => pc((p[0] - x) / w) + ' ' + pc((p[1] - y) / t)).join(',') + ')';
+    });
+  })();
+  // hub goes in the middle. Without one, the middle says what you're pointing at.
+  function emoteWheel(cells, hub) {
+    const full = cells.filter(e => !/^(Empty|Choose )/.test((e.querySelector('.tile') || e).title)).length, num = h('b', {}), what = h('span', {}), rest = () => { num.textContent = full + ' / 8'; what.textContent = 'emotes'; }; rest();
+    const on = n => () => { const e = cells[n].querySelector('.tile') || cells[n]; num.textContent = n + 1; what.textContent = e.querySelector('.nm').textContent.trim() || 'Empty'; };
+    return h('div', { className: 'ewheel', role: 'group', 'aria-label': 'Emote wheel', onmouseleave: rest, onfocusout: rest }, cells.map((e, n) => h('div', { className: 'wc', css: WEDGES[n], onmouseenter: on(n), onfocusin: on(n) }, e, h('i', { className: 'wno', 'aria-hidden': 'true' }, n + 1))), h('div', { className: 'ehub' }, hub || [num, what]));
   }
   // Slots you could still fill. Music and loading screens stay on shuffle, and a decal needs its car.
   function emptySlots(l) {
@@ -1805,14 +1850,14 @@
     const box = h('div', {}), rows = groups.map(g => {
       const mine = () => { const w = styleKeys(cur()); return g.list.find(x => w.includes(x.key)) || null; };
       const pick = x => { const keep = gear ? groups.filter(o => o !== g).flatMap(o => o.list.filter(y => styleKeys(cur()).includes(y.key))) : []; on(groups.flatMap(o => o.list).filter(y => y === x || keep.includes(y)).map(y => y.key).join(JOIN)); draw(); };
-      const make = (x, n, pic) => { const k = x ? x.key : id, b = h('button', { className: 'stile', title: n, onclick: () => pick(x) }, h('span', { className: 'sp' }, pic ? h('img', { src: pic, alt: '', loading: 'lazy' }) : ''), h('span', { className: 'sn' }, n), h('span', { className: 'sr' }, rating(k) && (x || !gear) ? '\u2605' + starText(rating(k)) : x ? '\u00a0' : 'Default')); b.x = x; return b; };
+      const make = (x, n, pic) => { const k = x ? x.key : id, b = h('button', { className: 'stile', title: n, onclick: () => pick(x) }, h('span', { className: 'sp' }, pic ? h('img', { src: pic, alt: '', loading: 'lazy' }) : /^(no\b|off$|without)/i.test(n) ? h('b', {}, '\u2715') : it.img ? h('img', { src: it.img, alt: '', loading: 'lazy' }) : ''), h('span', { className: 'sn' }, n), h('span', { className: 'sr' }, rating(k) && (x || !gear) ? '\u2605' + starText(rating(k)) : x ? '\u00a0' : 'Default')); b.x = x; return b; };
       if (g.col) {
         const say = h('span', {}), clear = h('button', { className: 'btn', 'data-nocolor': '1', onclick: () => pick(null) }, g.first), grid = g.col === 'grid';
         const sw = g.list.map(x => { const b = grid ? h('button', { className: 'sw', title: x.n, 'aria-label': x.n, css: 'background:' + x.css, onclick: () => pick(x) }) : h('button', { className: 'pt', title: x.n, onclick: () => pick(x) }, h('i', { css: 'background:' + x.css }), h('span', {}, x.n)); b.x = x; return b; });
         box.append(h('div', { className: 'sgroup' }, h('div', { className: 'colh' }, h('h2', {}, g.name), say, clear), h('div', { className: (grid ? 'sws' : 'pts') + (strip ? ' strip' : ''), role: 'group', 'aria-label': g.name }, sw)));
         return () => { const m = mine(); say.textContent = m ? m.n : g.first; clear.style.visibility = m ? '' : 'hidden'; for (const b of sw) b.setAttribute('aria-pressed', String(b.x === m)); };
       }
-      const list = [make(null, g.first === 'Default' || !gear ? it.n : g.first, it.img), ...g.list.map(x => make(x, x.n, x.sw || x.img))];
+      const list = [make(null, g.first === 'Default' || !gear ? it.n : g.first, g.pic || it.img), ...g.list.map(x => make(x, x.n, x.sw || x.img))];
       box.append(h('div', { className: 'sgroup' }, groups.length > 1 && h('h2', {}, g.name), h('div', { className: 'stiles' + (strip ? ' strip' : ''), role: 'group', 'aria-label': g.name }, list)));
       return () => { const m = mine(); for (const b of list) b.setAttribute('aria-pressed', String(b.x === m)); };
     });
@@ -1937,6 +1982,17 @@
   }
 
   // o is set when this isn't for the open loadout but for one season's version of a skin (see fitSpot).
+  // For a style Fortnite has and this list doesn't.
+  function mineModal(id, back) {
+    const x = item(id), own = data.mine[id] || [], inp = h('input', { type: 'text', maxLength: 40, placeholder: 'Its name in Fortnite', 'aria-label': 'Name of the style' });
+    const set = a => { if (a.length) data.mine[id] = a; else delete data.mine[id]; save(); render(); mineModal(id, back); };
+    const add = () => { const n = inp.value.replace(/[&|]+/g, ' ').replace(/\s+/g, ' ').trim(); if (n && !own.some(y => y.toLowerCase() === n.toLowerCase())) set([...own, n]); };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+    modal('small', h('div', {}, h('h3', {}, 'Styles of ' + x.n), h('button', { className: 'btn', onclick: back }, own.length ? 'Done' : 'Back')),
+      h('p', {}, 'Type the name of a style this list doesn\'t have. You can then pick it for ' + x.n + ' in any loadout.'),
+      h('div', { className: 'row2' }, inp, h('button', { className: 'btn main', 'data-addmine': '1', onclick: add }, 'Add')),
+      own.map(n => h('div', { className: 'ver' }, h('span', { className: 'st' }, h('b', {}, n)), h('span', { className: 'vbtn' }, h('button', { className: 'btn', onclick: () => set(own.filter(y => y !== n)) }, 'Delete')))));
+  }
   function pickModal(key, all7, o) {
     const s = SLOT[key], at = o ? o.at : sel, here = o ? o.here : () => data.loadouts[at], commit = o ? o.put : save, leave = o ? () => { render(); o.back(); } : () => { closeModal(); render(); }, l = here(), u = usage(), outfit = item(l.items.outfit);   // here(): a sync can replace it while this is open
     let pq = '', hide = key === 'outfit', order = 'best', season = '', songs = '';
@@ -1987,7 +2043,7 @@
         (key === 'outfit' || owns.some(x => tagsOf(x.i.toLowerCase()).length)) && seasonSelect(season, v => { season = v; draw(); }),
         h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: hide, onchange: e => { hide = e.target.checked; draw(); } }), 'Hide used ones'),
         fit && fit.length < owns.length && h('label', { className: 'ck' }, h('input', { type: 'checkbox', 'data-every': '1', onchange: e => { all = e.target.checked ? owns : fit; draw(); } }), isBody ? 'Show every body' : 'Show every decal'),
-        drop),
+        drop, now && isGear(now) && h('button', { className: 'lnk', 'data-mine': '1', onclick: () => mineModal(now, () => pickModal(key, all7, o)) }, 'Missing a style?')),
       recent, info, grid);
     draw();
     if (look && !NO_COLOR.has(s.kinds[0])) { const need = [look, ...all.map(x => x.i.toLowerCase())]; if (needColors(need).length) fetchColors(need, null, () => !grid.isConnected).then(() => { const box = grid.isConnected && grid.closest('.box'); if (box && box.scrollTop < 60 && order === 'best') draw(); }); }   // better order once the colors are in, unless you're already browsing
@@ -3530,7 +3586,7 @@
         h('button', { className: 'btn', 'data-clearnew': '1', onclick: clearAll }, 'Clear all')),
       h('div', { className: 'pick' }, list.map(x => { const id = x.i.toLowerCase(), used = u[id] || []; return skinTile(x, { small: kindName(x), badge: used.length > 0 && 'in ' + used.length, onclick: () => tryModal([id, ...ids.filter(y => y !== id)]) }); })));
   }
-  const KIND_ORDER = ['outfit', 'backpack', 'pickaxe', 'glider', 'shoe', 'contrail', 'aura', 'sidekick', 'emote', 'wrap', 'body', 'decal', 'wheel', 'trail', 'boost', 'guitar', 'bass', 'drum', 'mic', 'keytar', 'banner'];
+  const KIND_ORDER = ['outfit', 'backpack', 'pickaxe', 'glider', 'shoe', 'contrail', 'aura', 'sidekick', 'emote', 'wrap', 'body', 'decal', 'wheel', 'trail', 'boost', 'bass', 'guitar', 'drum', 'keytar', 'mic', 'banner'];
   const newOrder = (a, b) => KIND_ORDER.indexOf(a.k) - KIND_ORDER.indexOf(b.k) || a.n.localeCompare(b.n);
   const kindName = x => (SECTIONS.flatMap(([, ls]) => ls).find(([, , kinds]) => kinds.includes(x.k)) || [, x.k])[1].replace(/ 1$/, '');
   const EMOTES = [1, 2, 3, 4, 5, 6, 7, 8].map(n => 'emote' + n), WRAPS = [1, 2, 3, 4, 5, 6, 7].map(n => 'wrap' + n);
@@ -3663,7 +3719,7 @@
         const others = SECTIONS.flatMap(([, ls]) => ls.map(y => y[0])).filter(k => k !== 'outfit' && l.items[k] && !slots.includes(k) && !(/^wrap/.test(k) && k !== 'wrap1'));
         const head = h('div', { className: 'vhead' }, lookPic(t.look), h('div', {}, h('b', {}, shortName(t.look)), h('p', {}, '#' + (t.i + 1) + (t.note ? ' \u00b7 ' + t.note : '') + (why ? ' \u00b7 ' + why : ''))));
         let main;
-        if (emote) main = [h('h2', {}, 'Which emote should it replace?'), h('div', { className: 'wheel', role: 'group', 'aria-label': 'Emote wheel' }, EMOTES.map((k, n) => { const it = item(l.items[k]); return h('button', { className: 'wslot' + (l.items[k] === id ? ' on' : ''), 'data-slot': k, css: '--x:' + Math.sin(n * Math.PI / 4).toFixed(3) + ';--y:' + (-Math.cos(n * Math.PI / 4)).toFixed(3) + ';' + (it ? 'background:' + tint(it) : ''), title: it ? it.n : 'Empty', 'aria-label': 'Emote ' + (n + 1) + ': ' + (it ? it.n : 'empty'), onclick: () => use([k]) }, h('span', { className: 'wp' }, it ? img(it) : '+'), h('span', { className: 'wn' }, it ? it.n : 'Empty')); }), h('span', { className: 'whub', css: 'background:' + tint(x) }, img(x))), h('div', { className: 'row2' }, stop)];
+        if (emote) main = [h('h2', {}, 'Which emote should it replace?'), emoteWheel(EMOTES.map((k, n) => { const it = item(l.items[k]), e = skinTile(it, { small: 'Emote ' + (n + 1), name: it ? it.n : 'Empty', rate: false, cls: 'wslot' + (l.items[k] === id ? ' on' : ''), onclick: () => use([k]) }); e.dataset.slot = k; return e; }), h('span', { className: 'hubpic', css: 'background:' + tint(x) }, img(x))), h('div', { className: 'row2' }, stop)];
         else if (slots.length > 1) main = [h('h2', {}, wrap ? 'Where should it go?' : 'Which car?'), h('div', { className: 'row2', css: 'margin-bottom:10px' }, h('button', { className: 'btn main', 'data-all': '1', onclick: () => use(slots) }, wrap ? 'On all 7' : 'Both'), stop), h('p', {}, 'Or tap just one to replace it.'), h('div', { className: 'pick' }, slots.map(k => small(k, { onclick: () => use([k]) })))];
         else { const k = slots[0], cur = item(l.items[k]); main = [h('div', { className: 'duel' }, [[cur, 'Now', small(k, {})], [x, 'New', skinTile(x, { key: style || undefined, small: 'New', rate: false })]].map(([it, t2]) => { const s = t2 === 'Now' ? cur && l.styles && l.styles[k] ? styleById(l.items[k], l.styles[k]) : null : style ? styleById(id, style) : null; return h('div', { className: 'dc' }, h('div', { className: 'dp', css: it ? 'background:' + tint(it) : '' }, it ? img(s && s.img ? Object.assign({}, it, { img: s.img }) : it) : h('span', {}, 'Empty')), h('b', {}, it ? it.n + (s ? ' (' + s.n + ')' : '') : 'Nothing'), h('small', {}, t2)); })),
           h('div', { className: 'row2 wdo' }, l.items[k] === id ? h('span', {}, 'It\'s already on.') : h('button', { className: 'btn main', 'data-useit': '1', onclick: () => use([k]) }, 'Use it'), stop)]; }
@@ -3792,6 +3848,7 @@
         if (j.archive) data.archive = {}; flatKeys(j.archive, 'a');
         if (j.fresh && typeof j.fresh === 'object') { data.fresh = {}; for (const k in j.fresh) applyFlat('u:' + k.toLowerCase(), j.fresh[k] ? '1' : '0'); }
         if (j.tailor && typeof j.tailor === 'object') { data.tailor = {}; for (const k in j.tailor) applyFlat('t:' + k.toLowerCase(), j.tailor[k] || '-'); }
+        if (j.mine && typeof j.mine === 'object') { data.mine = {}; for (const k in j.mine) applyFlat('b:' + k.toLowerCase(), JSON.stringify(j.mine[k])); }
         if (j.fit && typeof j.fit === 'object') { data.fit = {}; for (const k in j.fit) if (j.fit[k]) applyFlat('i:' + k.toLowerCase(), JSON.stringify([j.fit[k].look, j.fit[k].note])); }
         if (j.pal && typeof j.pal === 'object') { data.pal = {}; for (const k in j.pal) applyFlat('p:' + k.toLowerCase(), String(j.pal[k])); }
         if (j.gear && typeof j.gear === 'object') { data.gear = {}; for (const k in j.gear) if (j.gear[k]) applyFlat('m:' + k.toLowerCase(), JSON.stringify([j.gear[k].at, j.gear[k].name, j.gear[k].items, j.gear[k].styles])); }
@@ -3804,7 +3861,7 @@
       h('textarea', { readOnly: true, value: text || 'No loadouts set up yet.', 'aria-label': 'Loadout list' }),
       h('div', { className: 'row2' },
         h('button', { className: 'btn main', onclick: () => {
-          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ version: 3, exported: new Date().toISOString(), loadouts: data.loadouts, ratings: data.ratings, seasons: data.seasons, noStyle: data.noStyle, pal: data.pal, fresh: data.fresh, tailor: data.tailor, fit: data.fit, duels: data.duels, skipped: data.skipped, ranks: data.ranks, swaps: data.swaps, shuffle: data.shuffle, favs: data.favs, out: data.out, extra: data.extra, gear: data.gear, archive: data.archive, seasonal: data.seasonal }, null, 1)], { type: 'application/json' })), download: 'fortnite-loadouts.json' });
+          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ version: 3, exported: new Date().toISOString(), loadouts: data.loadouts, ratings: data.ratings, seasons: data.seasons, noStyle: data.noStyle, pal: data.pal, fresh: data.fresh, tailor: data.tailor, fit: data.fit, mine: data.mine, duels: data.duels, skipped: data.skipped, ranks: data.ranks, swaps: data.swaps, shuffle: data.shuffle, favs: data.favs, out: data.out, extra: data.extra, gear: data.gear, archive: data.archive, seasonal: data.seasonal }, null, 1)], { type: 'application/json' })), download: 'fortnite-loadouts.json' });
           root.append(a); a.click(); a.remove();
         } }, 'Download backup'),
         h('button', { className: 'btn', onclick: () => file.click() }, 'Restore from file'), file,
