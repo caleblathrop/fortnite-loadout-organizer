@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      5.8
+// @version      5.9
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -883,7 +883,7 @@
   .thumb{width:42px;height:42px;border-radius:8px;flex:none;background:var(--btn);overflow:hidden}.thumb img{width:100%;height:100%;object-fit:cover;display:block}
   .rn{flex:1;min-width:0}.rn b,.rn span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rn b{font-weight:600}
   .rn span{font-size:12.5px;color:var(--dim)}.empty .rn b{color:#7d8492;font-weight:400}.rn .warn{color:#ffb4aa}
-  .fitn{display:grid;gap:7px}.fitn textarea{width:100%;box-sizing:border-box;background:var(--btn);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:10px;font:inherit;font-size:16px;resize:vertical}
+  [data-fititems] h2{margin:18px 0 9px}.fitn{display:grid;gap:7px}.fitn textarea{width:100%;box-sizing:border-box;background:var(--btn);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:10px;font:inherit;font-size:16px;resize:vertical}
   .thumb{position:relative}.ex{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#d3261a;color:#fff;font-weight:900;font-size:14px;line-height:1;flex:none;box-shadow:0 0 0 2px var(--bg)}.thumb .ex{position:absolute;right:1px;top:1px;width:17px;height:17px;font-size:12px;box-shadow:0 0 0 1.5px var(--bg)}
   .todo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;padding:9px 12px;border-radius:10px;background:#3b2522;color:#ffd9d3;max-width:980px}
   .wtile{position:relative;display:flex;flex-direction:column;min-width:0}.wtile>.tile{flex:1 1 auto}.wtile>.ex{position:absolute;right:-7px;top:-7px;width:36px;height:36px;font-size:21px;z-index:1;padding:0}
@@ -1714,9 +1714,9 @@
     draw(); return box;
   }
   // Right after picking something with styles: which one? The item is already in the slot, so closing this is fine too.
-  function styleStep(id, at, keys, back) {
-    const one = () => groupsOf(id).length === 1, done = () => { closeModal(); render(); };
-    const rows = styleRows(id, () => (data.loadouts[at].styles || {})[keys[0]], k => { const c = data.loadouts[at]; for (const z of keys) if (c.items[z] === id) setStyle(c, z, k); save(); render(); if (one()) done(); });
+  function styleStep(id, at, keys, back, o) {
+    const here = o ? o.here : () => data.loadouts[at], one = () => groupsOf(id).length === 1, done = o ? () => { render(); o.back(); } : () => { closeModal(); render(); };
+    const rows = styleRows(id, () => (here().styles || {})[keys[0]], k => { const c = here(); for (const z of keys) if (c.items[z] === id) setStyle(c, z, k); (o ? o.put : save)(); render(); if (one()) done(); });
     modal('scroll', h('div', {}, h('h3', {}, (listedGroups(id).length ? 'Which style of ' : 'Which color for ') + item(id).n + '?'), h('button', { className: 'btn', onclick: back }, 'Back'), h('button', { className: 'btn main', onclick: done }, 'Done')), colorsFor(id).length > 0 && h('p', { 'data-step': id }, 'Pick one you have unlocked.' + (ONE_WAY[item(id).k] ? ' Not all of these come in every color.' : '')), rows);
   }
 
@@ -1830,8 +1830,9 @@
     modal('small', h('h3', {}, 'Match items to skins'), body); setup();
   }
 
-  function pickModal(key, all7) {
-    const s = SLOT[key], at = sel, here = () => data.loadouts[at], l = here(), u = usage(), outfit = item(l.items.outfit);   // here(): a sync can replace it while this is open
+  // o is set when this isn't for the open loadout but for one season's version of a skin (see fitSpot).
+  function pickModal(key, all7, o) {
+    const s = SLOT[key], at = o ? o.at : sel, here = o ? o.here : () => data.loadouts[at], put = o ? o.put : save, leave = o ? () => { render(); o.back(); } : () => { closeModal(); render(); }, l = here(), u = usage(), outfit = item(l.items.outfit);   // here(): a sync can replace it while this is open
     let pq = '', hide = key === 'outfit', order = 'best', season = '', songs = '';
     const isWrap = s.sec === 'Wraps', keys = () => all7 ? SECTIONS.find(x => x[0] === 'Wraps')[1].map(x => x[0]) : [key]; all7 = isWrap && !!all7;
     const grid = h('div', { className: 'pick' }), info = h('p', {});
@@ -1842,7 +1843,7 @@
     let all = fit || owns; const look = key === 'outfit' ? '' : wears(l);
     function draw() {
       const qq = pq.toLowerCase();
-      let list = all.filter(x => (!qq || (x.n + ' ' + x.s + ' ' + x.sr + ' ' + (x.by || '')).toLowerCase().includes(qq)) && (!songs || (songs === 'jam') === !!x.j) && seasonMatch(x.i.toLowerCase(), season) && !(hide && (u[x.i.toLowerCase()] || []).some(i => i !== sel)));
+      let list = all.filter(x => (!qq || (x.n + ' ' + x.s + ' ' + x.sr + ' ' + (x.by || '')).toLowerCase().includes(qq)) && (!songs || (songs === 'jam') === !!x.j) && seasonMatch(x.i.toLowerCase(), season) && !(hide && (u[x.i.toLowerCase()] || []).some(i => i !== at)));
       const setOf = outfit && outfit.s;
       const isNew = x => fresh.has(x.i.toLowerCase()) ? 1 : 0;
       const pts = new Map(list.map(x => [x, score(x.i.toLowerCase())])), rt = x => pts.get(x), fits = look && order === 'best' ? new Map(list.map(x => [x, matchOf(look, x.i.toLowerCase(), u)])) : null;
@@ -1853,17 +1854,17 @@
       else list.sort((a, b) => ((setOf && b.s === setOf) - (setOf && a.s === setOf)) || (isNew(b) - isNew(a)) || (rt(b) - rt(a)) || b.a.localeCompare(a.a));
       info.textContent = list.length + ' of ' + owns.length + ' owned.' + (car && all === fit ? fit.length ? ' These fit the ' + car.n + '.' : ' You don\'t own a decal for the ' + car.n + '.' : s.kinds[0] === 'decal' && !car ? ' Pick a car body first to see only the ones that fit.' : fits && !isBody ? ' Best matches for ' + outfit.n + ' first.' : '');
       fillGrid(grid, list, x => {
-        const id = x.i.toLowerCase(), used = (u[id] || []).filter(i => i !== sel);
+        const id = x.i.toLowerCase(), used = (u[id] || []).filter(i => i !== at);
         return skinTile(x, { cls: setOf && x.s === setOf && key !== 'outfit' ? 'match' : '', isNew: fresh.has(id), badge: used.length > 0 && 'in ' + used.length, sub: key === 'outfit' ? !used.length && id !== homeId(here()) && savedGear(id, here()) ? 'Has saved items' : '' : [x.by, fits && fits.get(x).why, gearText(id)].filter(Boolean).join(' \u00b7 '),
           title: x.n + (x.s ? ' (' + x.s + ' set)' : '') + (used.length ? ', in #' + used.map(i => i + 1).join(', #') : ''), onclick: () => { const ks = keys(), old = key === 'outfit' && clone(here()); for (const z of ks) assignItem(here(), z, id, season); doneNew(id); if (old && (homeId(old) !== id || wasOf(old))) wearSaved(here(), at, old); const off = dropDecal(here(), key); if (off) status('The ' + off + ' decal is for another car, so it was taken off.'); if (key === 'outfit') { setOut(id, false); const more = !season && used.length && Object.keys(data.extra).find(k => k.split('|')[0] === id && isOwn(k) && !slotsWith(k).length); if (more) setLook(here(), more); }   // already used, but a variant still wants its own slot
-          save(); closeModal(); render(); const ask = () => { if (here().items[key] === id && !(modalMount && modalMount.childNodes.length)) styleStep(id, at, ks, () => pickModal(key, all7)); }; if (asksStyle(id)) styleStep(id, at, ks, () => pickModal(key, all7)); if (ggWaiting(id)) ggWork({ id, then: () => { if (listedGroups(id).length) { render(); if (modalMount.querySelector('[data-step="' + id + '"]')) closeModal(); ask(); } } }); } });
+          put(); leave(); const step = () => styleStep(id, at, ks, () => pickModal(key, all7, o), o), ask = () => { if (here().items[key] === id && (o ? modalMount.querySelector('[data-fititems]') : !(modalMount && modalMount.childNodes.length))) step(); }; if (asksStyle(id)) step(); if (ggWaiting(id)) ggWork({ id, then: () => { if (listedGroups(id).length) { render(); if (modalMount.querySelector('[data-step="' + id + '"]')) { if (o) o.back(); else closeModal(); } ask(); } } }); } });
       });
     }
-    const now = l.items[key], strip = now && styleRows(now, () => (here().styles || {})[key], k => { const c = here(); for (const z of keys()) if (c.items[z] === now) setStyle(c, z, k); save(); render(); }, true);
-    const title = h('h3', {}), drop = h('button', { className: 'btn', onclick: () => { for (const z of keys()) removeItem(here(), z); save(); closeModal(); render(); } });
-    const say = () => { title.textContent = 'Choose ' + (all7 ? 'one wrap for all 7 slots' : s.label) + ' for #' + (at + 1); drop.textContent = all7 ? 'Remove all 7' : 'Remove'; drop.style.display = keys().some(z => here().items[z]) ? '' : 'none'; };
+    const now = l.items[key], strip = now && styleRows(now, () => (here().styles || {})[key], k => { const c = here(); for (const z of keys()) if (c.items[z] === now) setStyle(c, z, k); put(); render(); }, true);
+    const title = h('h3', {}), drop = h('button', { className: 'btn', onclick: () => { for (const z of keys()) removeItem(here(), z); put(); leave(); } });
+    const say = () => { title.textContent = 'Choose ' + (all7 ? 'one wrap for all 7 slots' : s.label) + ' for ' + (o ? o.name : '#' + (at + 1)); drop.textContent = all7 ? 'Remove all 7' : 'Remove'; drop.style.display = keys().some(z => here().items[z]) ? '' : 'none'; };
     say();
-    modal('', title, strip && [h('p', { css: 'margin:0 0 6px' }, 'Style for ' + item(now).n), strip],
+    modal('', o ? h('div', {}, title, h('button', { className: 'btn', 'data-pickback': '1', onclick: o.back }, 'Back')) : title, strip && [h('p', { css: 'margin:0 0 6px' }, 'Style for ' + item(now).n), strip],
       isWrap && h('label', { className: 'ck', css: 'margin-bottom:8px' }, h('input', { type: 'checkbox', checked: all7, 'data-all7': '1', onchange: e => { all7 = e.target.checked; say(); } }), 'Put it on all 7 wrap slots'),
       h('div', { className: 'row2' },
         h('input', { type: 'search', placeholder: key === 'music' ? 'Search by song or artist' : 'Search by name, set or series', 'aria-label': 'Search', className: 'grow', oninput: e => { pq = e.target.value; draw(); } }),
@@ -2438,7 +2439,16 @@
     const picks = f.look ? listedGroups(id).map(g => { const x = g.list.find(y => f.look.split(JOIN).includes(y.key)); return x && g.name + ': ' + x.n; }).filter(Boolean).join(', ') : '';
     return [picks, f.note].filter(Boolean).join('\n');
   }
-  function fitModal(id, back, season) {
+  // Where one season's items are: in the loadout itself while that look is on, or saved for later.
+  // A season without items of its own shows what the skin has on now, since that is what it will start with.
+  function fitSpot(id, s) {
+    const i = fitSlot(id), l = i >= 0 ? data.loadouts[i] : null, on = s === data.tailor[id];
+    if (on && l && !wasOf(l)) return { at: i, here: () => data.loadouts[i], put: save };
+    const g = !on ? fitKey(s, id) : l ? '^' + homeLook(l) : id; let w = null, src;
+    return { at: i, here: () => { const now = data.gear[g]; if (!w || now !== src) { src = now; const b = now || l && wasOf(l) && data.gear['^' + homeLook(l)] || (l ? gearOf(l, 0) : data.gear[id]) || { items: {} }; w = { name: b.name || '', tags: [], items: Object.assign({ outfit: id }, b.items), styles: Object.assign({}, b.styles) }; } return w; },
+      put: () => { src = data.gear[g] = gearOf(w, Date.now()); gearSeen = null; save(); } };
+  }
+  function fitModal(id, back, season, top) {
     const x = item(id), i = fitSlot(id), on = data.tailor[id], again = s => fitModal(id, back, s), marked = !!on;
     const mark = () => { data.tailor[id] = '1'; adoptFits(); save(); render(); again(); };
     const head = h('div', { className: 'vhead' }, lookPic(i >= 0 ? homeLook(data.loadouts[i]) : id), h('div', {}, h('b', {}, x.n), h('p', {}, i >= 0 ? 'In slot #' + (i + 1) : 'Not in a loadout right now')));
@@ -2450,17 +2460,23 @@
     }
     const cur = SEASONS.includes(on) ? on : '', now = seasonOn(), s = season || cur || now, f = fitOf(s, id) || { look: '', note: '' }, k = fitKey(s, id), g = data.gear[k], l = i >= 0 ? data.loadouts[i] : null, stands = fitTarget(id, s) !== s;
     const put1 = y => { data.fit[k.slice(1)] = Object.assign({ look: '', note: '' }, fitOf(s, id), y); save(); };
-    const items = s === cur && l && !wasOf(l) ? gearOf(l, 0) : s === cur && l ? data.gear['^' + homeLook(l)] : g, ks = items ? SECTIONS.flatMap(([, ls]) => ls.map(y => y[0])).filter(z => items.items[z]) : [];
+    const spot = fitSpot(id, s), w = spot.here();
+    // Every slot, filled or not. Tapping one picks an item for this season only.
+    const slotTile = z => { const it = item(w.items[z]), st = it && w.styles && w.styles[z] ? styleById(w.items[z], w.styles[z]) : null;
+      return skinTile(it, { key: st && st.key, small: slotName(z), name: it ? it.n + (st ? ' (' + st.n + ')' : '') : w.items[z] ? 'No longer in the catalog' : '\u00a0', rate: false, title: it ? it.n : 'Choose ' + slotName(z),
+        onclick: () => { const y = modalMount.querySelector('.box').scrollTop; pickModal(z, false, Object.assign({}, spot, { name: x.n + ', ' + s, back: () => fitModal(id, back, s, y) })); } }); };
+    const items = h('div', { 'data-fititems': s }, SECTIONS.map(([sec, ls]) => [h('h2', {}, sec), h('div', { className: 'pick' }, ls.map(y => y[0]).filter(z => z !== 'outfit').map(slotTile))]));
     const picks = listedGroups(id).length > 0 && h('div', {}, h('h2', {}, 'Styles'), styleList(id, () => (fitOf(s, id) || {}).look || '', v => put1({ look: v }), true, true));
-    const own = () => { put1({}); if (s === now) { applyVersions(fitPlan()); save(); } render(); again(s); };
+    const own = () => { const b = BACKUP[s], from = cur === b ? gearOf(fitSpot(id, b).here(), Date.now()) : data.gear[fitKey(b, id)]; if (from && !data.gear[k]) { data.gear[k] = Object.assign(clone(from), { at: Date.now() }); gearSeen = null; } put1({}); if (s === now) { applyVersions(fitPlan()); save(); } render(); again(s); };
     const stop = h('button', { className: 'btn', 'data-fitoff': '1', onclick: () => { const was = on; data.tailor[id] = ''; save(); render(); back(); status(x.n + ' keeps the look it has now all year.', false, ['Undo', () => { data.tailor[id] = was; save(); }]); } }, 'Stop changing it by season');
     modal('scroll', h('div', {}, h('h3', {}, 'Seasonal looks'), h('button', { className: 'btn main', onclick: () => { render(); back(); } }, 'Done')), head,
       h('div', { className: 'chips one', role: 'group', 'aria-label': 'Season' }, SEASONS.map(t => h('button', { className: 'chip', 'data-fs': t, 'aria-pressed': String(t === s), css: t === s ? 'background:' + SEASON_COLOR[t] : '', onclick: () => again(t) }, t + (t === cur ? ' \u2713' : '')))),
-      h('p', { 'data-fitsay': '1' }, s === cur ? 'On now.' + (s !== now && fitTarget(id, now) === s ? ' It stays for ' + now + ' too, until you give ' + now + ' its own.' : '') : stands ? 'Same as ' + BACKUP[s] + ', until you give ' + s + ' its own look.' : g ? 'Goes back on when ' + s + ' starts.' : 'No items for ' + s + ' yet. When it starts, ' + x.n + ' keeps what it has on, and you change it from there.'),
+      h('p', { 'data-fitsay': '1' }, s === cur ? 'On now.' + (s !== now && fitTarget(id, now) === s ? ' It stays for ' + now + ' too, until you give ' + now + ' its own.' : '') : stands ? 'Same as ' + BACKUP[s] + ', until you give ' + s + ' its own look.' : g ? 'Goes back on when ' + s + ' starts.' : 'Not set up yet, so ' + s + ' will start with what ' + x.n + ' has on now. Change anything below to get it ready ahead of time.'),
       stands ? h('div', { className: 'row2' }, h('button', { className: 'btn main', 'data-fitown': '1', onclick: own }, 'Give ' + s + ' its own look'))
         : [h('label', { className: 'fitn' }, h('b', {}, 'How you set it up for ' + s), h('textarea', { rows: 4, 'data-fitnote': '1', placeholder: 'Colors, sprays, helmet and so on, so you can make it again next year', value: f.note, oninput: e => put1({ note: e.target.value.slice(0, 1500) }) })), picks,
-          ks.length > 0 && [h('h2', {}, 'Items for ' + s), h('div', { className: 'pick' }, ks.map(z => { const it = item(items.items[z]), st = it && items.styles && items.styles[z] ? styleById(items.items[z], items.styles[z]) : null; return skinTile(it, { key: st && st.key, small: slotName(z), name: it ? it.n : 'No longer in the catalog', rate: false, onclick: () => { if (it) viewer(st && st.img ? st.img : it.img, it.n); } }); }))]],
+          items],
       h('div', { className: 'row2', css: 'margin-top:14px' }, stop));
+    if (top) modalMount.querySelector('.box').scrollTop = top;
   }
   // The skins you said you dress up by season. Marked once; turning one off sticks.
   const DRESS_UP = /^(the )?mandalorian$|^alias$|^caper$|^striped slinger$|^wonder ons?e?sie$/i;
