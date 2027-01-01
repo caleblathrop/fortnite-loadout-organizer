@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      6.1
+// @version      6.2
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -313,9 +313,11 @@
     colorCache.set(it, { pal, list }); return list;
   }
   const asksStyle = id => isGear(id) && groupsOf(id).length > 0;
+  const isSwitch = g => /reactiv|idle|emissive|\bfx\b|effect/i.test(g.name) || g.list.length > 0 && g.list.every(x => /^(on|off|enabled|disabled|yes|no)$/i.test(x.n));
   function styleById(id, key) {
     if (!isGear(id)) return stylesOf(id).find(x => x.key === key) || null;
-    const want = styleKeys(key), got = groupsOf(id).flatMap(g => g.list.filter(x => want.includes(x.key)));
+    // The thumbnail only follows the main choice. Reactivity, a second blade and the like change the name, not the picture.
+    const want = styleKeys(key), groups = groupsOf(id), main = groups.find(g => !isSwitch(g)), got = groups.flatMap(g => g.list.filter(x => want.includes(x.key)).map(x => g === main || !x.img ? x : Object.assign({}, x, { img: '' })));
     return !got.length ? null : got.length === 1 ? (got[0].full ? Object.assign({}, got[0], { n: got[0].full }) : got[0]) : { key: got.map(x => x.key).join(JOIN), c: got.map(x => x.c).join(', '), n: got.map(x => x.full || x.n).join(', '), img: (got.find(x => x.img) || got[0]).img, dots: got.filter(x => x.css).map(x => x.css) };
   }
   const score = id => { let n = rating(id); for (const x of stylesOf(id)) n = Math.max(n, rating(x.key)); return n; };
