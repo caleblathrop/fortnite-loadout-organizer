@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      6.2
+// @version      6.3
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -159,7 +159,7 @@
   }
   function listed(id, it) {
     let all = groupCache.get(it);
-    if (!all) groupCache.set(it, all = it.v.map(ch => ({ name: nice(ch.l || ch.c).replace(/^./, m => m.toUpperCase()), first: ch.d ? nice(ch.d) : 'Default', pic: ch.di || '', list: ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.l || ch.c), n: nice(o.n), img: o.sw || !o.im ? '' : /^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im, sw: o.sw ? o.im : '' })) })));
+    if (!all) groupCache.set(it, all = it.v.map(ch => ({ name: nice(ch.l || ch.c).replace(/^./, m => m.toUpperCase()), first: ch.d ? nice(ch.d) : 'Default', pic: !ch.di ? '' : /^https?:/.test(ch.di) ? ch.di : STYLE_IMG + ch.di, list: ch.o.map(o => ({ key: styleKey(id, ch.c, o.t), c: nice(ch.l || ch.c), n: nice(o.n), img: o.sw || !o.im ? '' : /^https?:/.test(o.im) ? o.im : STYLE_IMG + o.im, sw: o.sw ? o.im : '' })) })));
     if (all.length > 1 && !all.named) {   // the same name in two choices, like Thorn as the top and the bottom blade: say which one
       const seen = {}; for (const g of all) for (const n of new Set([g.first, ...g.list.map(x => x.n)])) seen[n] = (seen[n] || 0) + 1;
       for (const g of all) for (const x of g.list) if (seen[x.n] > 1) x.full = g.name + ' ' + x.n;
@@ -314,10 +314,12 @@
   }
   const asksStyle = id => isGear(id) && groupsOf(id).length > 0;
   const isSwitch = g => /reactiv|idle|emissive|\bfx\b|effect/i.test(g.name) || g.list.length > 0 && g.list.every(x => /^(on|off|enabled|disabled|yes|no)$/i.test(x.n));
+  // On a sidekick only a whole other look changes the picture, not a shirt or a color swatch.
+  const mainOf = (id, groups) => (item(id) || {}).k === 'sidekick' ? groups.find(g => !/^(none|off)$/i.test(g.first) && g.list.some(x => /\|outfit:/.test(x.key))) : groups.find(g => !isSwitch(g));
   function styleById(id, key) {
     if (!isGear(id)) return stylesOf(id).find(x => x.key === key) || null;
     // The thumbnail only follows the main choice. Reactivity, a second blade and the like change the name, not the picture.
-    const want = styleKeys(key), groups = groupsOf(id), main = groups.find(g => !isSwitch(g)), got = groups.flatMap(g => g.list.filter(x => want.includes(x.key)).map(x => g === main || !x.img ? x : Object.assign({}, x, { img: '' })));
+    const want = styleKeys(key), groups = groupsOf(id), main = mainOf(id, groups), got = groups.flatMap(g => g.list.filter(x => want.includes(x.key)).map(x => g === main || !x.img ? x : Object.assign({}, x, { img: '' })));
     return !got.length ? null : got.length === 1 ? (got[0].full ? Object.assign({}, got[0], { n: got[0].full }) : got[0]) : { key: got.map(x => x.key).join(JOIN), c: got.map(x => x.c).join(', '), n: got.map(x => x.full || x.n).join(', '), img: (got.find(x => x.img) || got[0]).img, dots: got.filter(x => x.css).map(x => x.css) };
   }
   const score = id => { let n = rating(id); for (const x of stylesOf(id)) n = Math.max(n, rating(x.key)); return n; };
@@ -547,7 +549,7 @@
   }
   async function loadCatalog(force) {
     const c = get('lo.catalog', null);
-    if (!force && c && c.v === 6 && Date.now() - c.ts < CATALOG_DAYS * 864e5 && c.items) { catalog = c.items; return; }
+    if (!force && c && c.v === 7 && Date.now() - c.ts < CATALOG_DAYS * 864e5 && c.items) { catalog = c.items; return; }
     // If the catalog site is down, the saved copy still works.
     try { await fetchCatalog(); } catch (e) { if (force || !(c && c.v >= 2 && c.items)) throw e; catalog = c.items; }
   }
@@ -577,9 +579,13 @@
         // Styles: each option after the default one. d is the default's own name, l what the game calls the choice.
         // Shirt numbers are left out. On gear only a list of plain numbers is, because the Omni Sword's bottom blade is filed as 'Numeric' and its color as 'JerseyColor'.
         const shirt = ch => k === 'outfit' ? /numeric|jersey|number/i.test(String(ch.type) + ' ' + String(ch.channel)) : ch.options.every(o => /^\s*\d+\s*$/.test(String(o.name || o.tag)));
-        const vs = (it.variants || []).filter(ch => ch && Array.isArray(ch.options) && ch.options.length > 1 && ch.options.length <= (k === 'outfit' ? 30 : 250) && !shirt(ch));
+        // The catalog leaves out 'None' for a sidekick's shirt and emote, so its first option there is not the default. Other looks, like Spyro's scales, do start with the default.
+        const bare = ch => k === 'sidekick' && !/^(none|off|default)$/i.test(String(ch.options[0].name || '').trim()) && (/^emote$/i.test(String(ch.channel)) || /\b(shirts?|sweaters?|hats?|capes?|scarf|jackets?|hoodies?|collars?|accessor(y|ies))\b/i.test(String(ch.type)));
+        const last = ch => +(k === 'sidekick' && /^emote$/i.test(String(ch.channel))), pic = o => String(o.image || '').replace(STYLE_IMG, '');
+        const vs = (it.variants || []).filter(ch => ch && Array.isArray(ch.options) && ch.options.length > 0 && (ch.options.length > 1 || bare(ch)) && ch.options.length <= (k === 'outfit' ? 30 : 250) && !shirt(ch));
         if (vs.length) {
-          out[id].v = vs.map(ch => ({ c: String(ch.channel || ch.type || 'Style'), l: String(ch.type || ch.channel || 'Style'), d: String(ch.options[0].name || ''), o: ch.options.slice(1).map(o => ({ t: String(o.tag), n: String(o.name || o.tag), im: String(o.image || '').replace(STYLE_IMG, '') })) }));
+          out[id].v = vs.sort((a, b) => last(a) - last(b)).map((ch, n) => Object.assign({ c: String(ch.channel || ch.type || 'Style'), l: String(ch.type || ch.channel || 'Style'), d: bare(ch) ? 'None' : String(ch.options[0].name || ''), o: ch.options.slice(bare(ch) ? 0 : 1).map(o => ({ t: String(o.tag), n: String(o.name || o.tag), im: pic(o) })) },
+            k !== 'outfit' && (n > 0 || k === 'sidekick') && !bare(ch) && ch.options[0].image && { di: pic(ch.options[0]) }));   // di: the default's own picture, where the item's would say nothing
         }
       }
     }
@@ -607,7 +613,7 @@
     } catch (e) { /* no banners this time */ }
     if (!banners) keepOld(x => x.k === 'banner');
     catalog = out;
-    try { put('lo.catalog', { v: 6, ts: banners && songs ? Date.now() : 1, items: out }); } catch (e) { /* too large to cache, keep in memory */ }
+    try { put('lo.catalog', { v: 7, ts: banners && songs ? Date.now() : 1, items: out }); } catch (e) { /* too large to cache, keep in memory */ }
   }
   async function fnggMap() {
     const r = await fetch('/api/items.json', { credentials: 'include', cache: 'no-cache' });
