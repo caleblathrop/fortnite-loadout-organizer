@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      6.4
+// @version      6.5
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -965,7 +965,7 @@
   .todo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;padding:9px 12px;border-radius:10px;background:#3b2522;color:#ffd9d3;max-width:980px}
   .wtile{position:relative;display:flex;flex-direction:column;min-width:0}.wtile>.tile{flex:1 1 auto}.wtile>.ex{position:absolute;right:-7px;top:-7px;width:36px;height:36px;font-size:21px;z-index:1;padding:0}
   .walk>.mh{display:block}.wtop{display:flex;align-items:center;gap:8px}.wcard{display:flex;align-items:center;gap:12px;margin-top:8px}.wcard .wi{flex:1;min-width:0;display:grid;gap:6px}.wcard small{color:var(--soft);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wcard .vpic{width:62px;height:62px}.wgo{display:flex;gap:7px;flex:none}
-  .walk>.wstyle{flex:none;min-width:0}.wstyle summary{cursor:pointer;margin-bottom:8px}.wpick{margin-top:16px;min-width:0}.wstyle summary b{color:var(--gold)}.wbody{min-width:0}.wbody>h2{margin:6px 0 10px}.wbody>.pick{margin-bottom:18px}.pick.wide{grid-template-columns:repeat(auto-fill,minmax(148px,1fr))}
+  .walk>.wseas{flex:none;margin-bottom:10px}.walk>.wstyle{flex:none;min-width:0}.wstyle summary{cursor:pointer;margin-bottom:8px}.wpick{margin-top:16px;min-width:0}.wstyle summary b{color:var(--gold)}.wbody{min-width:0}.wbody>h2{margin:6px 0 10px}.wbody>.pick{margin-bottom:18px}.pick.wide{grid-template-columns:repeat(auto-fill,minmax(148px,1fr))}
   .pick.wide .pic{height:128px}.now{position:absolute;right:5px;bottom:5px;width:52px;height:52px;border-radius:9px;border:2px solid #fff;overflow:hidden;box-shadow:0 2px 8px #000a}.now.no{display:grid;place-items:center;background:#12141ae0;color:#aeb6c4;font-size:11px;font-weight:700;border-color:#69718080}.pick.wide .tl{min-height:0;flex:1}
   .use{margin-top:5px;text-align:center}.use.on{background:#24452f;color:#c9f2d6}.use.got{padding:8px 13px;line-height:20px;color:#8fd3a5;font-weight:700}.why{color:#e9d489}
   .minis{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-top:5px}.minis i{display:block;aspect-ratio:1;border-radius:4px;background:var(--btn);overflow:hidden}.minis img{width:100%;height:100%;object-fit:contain;display:block}.minis em{grid-column:1/-1;color:var(--dim);font-size:11px;font-style:normal}
@@ -1511,7 +1511,7 @@
   function fillGrid(grid, list, make) {
     let n = 0; const add = () => { grid.append(...list.slice(n, n + CHUNK).map(make)); n += CHUNK; };
     grid.replaceChildren(); grid.scrollTop = 0; grid.dataset.total = list.length; add();
-    lazy = lazy.filter(z => z.grid !== grid && z.grid.isConnected); 
+    lazy = lazy.filter(z => z.grid !== grid);   // ones no longer on screen go at the next scroll; one not on screen yet has to stay
     if (n < list.length) lazy.push({ grid, near: () => { const e = grid.lastElementChild; return e && e.getBoundingClientRect().top < innerHeight + 700; }, more: () => { add(); return n < list.length; } });
   }
   modalMount.addEventListener('scroll', () => { lazy = lazy.filter(z => { let go = z.grid.isConnected; while (go && z.near()) if (!z.more()) return false; return go; }); }, { capture: true, passive: true });
@@ -2288,13 +2288,16 @@
     if (set.some(hasStuff)) data.archive[setKey(data.seasonal)] = { season: data.seasonal.season, year: data.seasonal.year, saved: Date.now(), loadouts: clone(set) };
   }
   // Fills empty seasonal slots with the best rated skins tagged for the season.
-  function fillSeason(skipUsed) {
-    const s = data.seasonal.season, rk = rankOrder(s, true), at = k => rk.has(k) ? rk.get(k) : 1e6;
-    const list = ownedOf(['outfit']).flatMap(o => { const id = o.i.toLowerCase(), fit = looksOf(id).filter(k => lookTags(k).includes(s)); if (!fit.length || data.out[id] || standsIn(id, s)) return [];
+  function seasonPicks(s, ok) {
+    const rk = rankOrder(s, true), at = k => rk.has(k) ? rk.get(k) : 1e6;
+    return ownedOf(['outfit']).flatMap(o => { const id = o.i.toLowerCase(), fit = looksOf(id).filter(k => lookTags(k).includes(s)); if (!fit.length || data.out[id] || standsIn(id, s)) return [];
       const best = fit.reduce((a, k) => rating(a) >= rating(k) ? a : k); return [best, ...fit.filter(k => k !== best && data.extra[k])].map(k => ({ k, a: o.a })); })
-      // Already there: this look, or another one of the same skin for this season. Its everyday look in a slot doesn't count.
-      .filter(({ k }) => { const is = sameLook(k), used = data.loadouts.map((l, i) => i).filter(i => { const l = data.loadouts[i]; return l.items.outfit && [homeLook(l), wears(l)].some(x => x === k || is(x) && lookTags(x).includes(s)); }); return !used.some(i => i < SEASONAL) && !(skipUsed && used.length); })
+      // Where it already is: this look, or another one of the same skin for this season. Its everyday look in a slot doesn't count.
+      .filter(({ k }) => { const is = sameLook(k); return ok(data.loadouts.map((l, i) => i).filter(i => { const l = data.loadouts[i]; return l.items.outfit && [homeLook(l), wears(l)].some(x => x === k || is(x) && lookTags(x).includes(s)); })); })
       .sort((a, b) => at(a.k) - at(b.k) || rating(b.k) - rating(a.k) || b.a.localeCompare(a.a));
+  }
+  function fillSeason(skipUsed) {
+    const s = data.seasonal.season, list = seasonPicks(s, used => !used.some(i => i < SEASONAL) && !(skipUsed && used.length));
     let n = 0;
     for (let i = 0; i < SEASONAL && n < list.length; i++) {
       const l = data.loadouts[i]; if (l.items.outfit) continue;
@@ -3603,38 +3606,47 @@
   const kindName = x => (SECTIONS.flatMap(([, ls]) => ls).find(([, , kinds]) => kinds.includes(x.k)) || [, x.k])[1].replace(/ 1$/, '');
   const EMOTES = [1, 2, 3, 4, 5, 6, 7, 8].map(n => 'emote' + n), WRAPS = [1, 2, 3, 4, 5, 6, 7].map(n => 'wrap' + n);
 
-  // The sets of items a new cosmetic could go in. i is the loadout. g is set when that version isn't worn right now, so its
-  // items wait in data.gear: '~look' for a seasonal swap, '^look' for the regular skin while its swap is in.
-  // '@winter>id' is one season's version of a skin whose look changes by season.
+  // The sets of items a cosmetic could go in. i is the loadout. Without a season: everything in use right now, as it's worn.
+  // With one: slots 1 to 15 and the swaps and looks for that season. g is set when that version isn't worn right now, so its
+  // items wait in data.gear: '~look' for a swap, '@winter>id' for a skin whose look changes by season, and just the look for
+  // a skin that would go in slots 1 to 15 (up). a is the saved set it's in, like 'Christmas 2026'.
+  const setFor = s => savedSets().find(k => data.archive[k].season === s);
   function tryTargets(season) {
-    const out = [], seen = new Set();
+    const out = [], seen = new Set(), now = seasonOn(), set = season && season !== now && setFor(season);
+    if (season && season !== now && slotFrom()) {
+      if (set) (data.archive[set].loadouts || []).forEach((l, i) => { if (l && l.items && l.items.outfit && item(l.items.outfit)) out.push({ i, a: set, look: wears(l), note: set }); });
+      else seasonPicks(season, used => !used.some(i => i >= SEASONAL)).slice(0, SEASONAL).forEach(({ k }, i) => { const at = data.loadouts.findIndex(l => l.items.outfit && homeLook(l) === k); out.push(at >= 0 ? { i: at, look: wears(data.loadouts[at]), note: 'in use now' } : { i, g: k, up: season, look: k, note: 'likely for ' + season }); });
+    }
     data.loadouts.forEach((l, i) => {
       if (!l.items.outfit || isShuffle(i)) return;
-      const w = wasOf(l), reg = homeLook(l), shared = sharedHome(l, reg);
-      if (i < slotFrom()) { if (season) out.push({ i, look: wears(l), note: data.seasonal.season }); return; }
-      if (!season) { out.push(w && !shared && data.gear['^' + reg] ? { i, g: '^' + reg, look: reg, note: 'Back after ' + w.season } : { i, look: wears(l), note: !w && fitOn(l, i) ? fitOn(l, i) + ' look' : '' }); return; }
-      if (w) out.push({ i, look: wears(l), note: w.season + ' swap, in now' });
-      const on = fitOn(l, i); if (on) { if (!w) out.push({ i, look: reg, note: on + ' look, on now' }); for (const s of SEASONS) if (s !== on && data.gear[fitKey(s, homeId(l))]) out.push({ i, g: fitKey(s, homeId(l)), look: reg, note: s + ' look' }); }
-      if (!shared && madeIt(reg)) for (const v of swapsOn(reg)) if (v.key !== wears(l) && !seen.has(v.key)) { seen.add(v.key); out.push({ i, g: '~' + v.key, look: v.key, note: v.seasons.join(', ') + ' swap' }); }
+      const w = wasOf(l), on = fitOn(l, i), reg = homeLook(l), id = homeId(l);
+      if (!season) { out.push({ i, look: wears(l), note: i < slotFrom() ? now : w ? w.season + ' swap' : on ? on + ' look' : '' }); return; }
+      if (i < slotFrom()) { if (season === now) out.push({ i, look: wears(l), note: now }); return; }
+      if (w && season === now) { seen.add(wears(l)); out.push({ i, look: wears(l), note: w.season + ' swap, in now' }); }
+      if (on) { const to = fitTarget(id, season); if (to === on) { if (!w) out.push({ i, look: reg, note: on + ' look, on now' }); } else if (data.gear[fitKey(to, id)]) out.push({ i, g: fitKey(to, id), look: reg, note: to + ' look' }); }
+      if (!sharedHome(l, reg) && madeIt(reg)) for (const v of swapsOn(reg)) if (v.seasons.includes(season) && !seen.has(v.key)) { seen.add(v.key); out.push(v.key === wears(l) ? { i, look: v.key, note: 'swap, in now' } : { i, g: '~' + v.key, look: v.key, note: lookTags(v.key).join(', ') + ' swap' }); }
     });
     return out;
   }
   // What such a set holds now, in the shape of a loadout.
   function tryRead(t) {
+    if (t.a) return data.archive[t.a].loadouts[t.i];
+    if (t.up) { const c = blank(), g = data.gear[t.g]; setLook(c, t.look, t.up); if (g) { c.items = Object.assign({ outfit: c.items.outfit }, g.items); c.styles = Object.assign({}, c.styles, g.styles); } else gearUp(c); return c; }   // what it would start with
     const l = data.loadouts[t.i]; if (!t.g) return l;
     const g = data.gear[t.g] || nextGear(l, { to: t.look, look: homeLook(l) }) || data.gear['^' + homeLook(l)] || gearOf(l, 0);
     return { name: g.name || '', tags: [], items: Object.assign({ outfit: t.look.split('|')[0] }, g.items), styles: Object.assign({}, g.styles) };
   }
-  const tryStill = t => { const l = data.loadouts[t.i]; return !!l.items.outfit && (t.g ? t.g[0] === '@' ? homeLook(l) === t.look && !!data.gear[t.g] : (t.g[0] === '^' ? homeLook(l) === t.look && wears(l) !== t.look : wears(l) !== t.look) : wears(l) === t.look); };
+  const tryStill = t => { if (t.a) { const x = data.archive[t.a] && data.archive[t.a].loadouts[t.i]; return !!x && !!x.items && wears(x) === t.look; } if (t.up) return !data.loadouts.some(x => homeLook(x) === t.look); const l = data.loadouts[t.i]; return !!l.items.outfit && (t.g ? t.g[0] === '@' ? homeLook(l) === t.look && !!data.gear[t.g] : (t.g[0] === '^' ? homeLook(l) === t.look && wears(l) !== t.look : wears(l) !== t.look) : wears(l) === t.look); };
   // Changes one of them. Returns a way back that only touches what this changed.
   function tryWrite(t, slots, id, style) {
-    const was = clone(tryRead(t)), had = t.g && data.gear[t.g] ? clone(data.gear[t.g]) : null, l = t.g ? clone(was) : data.loadouts[t.i];
+    const was = clone(tryRead(t)), had = t.g && data.gear[t.g] ? clone(data.gear[t.g]) : null, l = t.a ? tryRead(t) : t.g ? clone(was) : data.loadouts[t.i];
     for (const k of slots) { assignItem(l, k, id); if (style !== undefined) setStyle(l, k, style); }
     const off = slots.map(k => dropDecal(l, k)).filter(Boolean)[0] || '';
     const diff = Object.keys(SLOT).filter(k => was.items[k] !== l.items[k] || ((was.styles || {})[k] || '') !== ((l.styles || {})[k] || ''));
-    if (t.g) { data.gear[t.g] = gearOf(l, Date.now()); gearSeen = null; } else for (const k of diff) if (l.items[k] === id) markTodo(l, k, id);
+    if (t.g) { data.gear[t.g] = gearOf(l, Date.now()); gearSeen = null; } else if (t.a) gearSeen = null; else for (const k of diff) if (l.items[k] === id) markTodo(l, k, id);
     save();
     const undo = () => {
+      if (t.a) { if (tryStill(t)) { data.archive[t.a].loadouts[t.i] = was; gearSeen = null; save(); } return; }
       if (t.g) { if (had) data.gear[t.g] = had; else delete data.gear[t.g]; gearSeen = null; save(); return; }
       const c = data.loadouts[t.i], old = was.todo || {};
       for (const k of diff) {
@@ -3649,7 +3661,7 @@
   }
 
   // The walk itself: one new item at the top, and every loadout it could go in below it.
-  let trySeason = false;   // Everyday or Seasonal, kept while the page is open
+  let trySeason = false, tryWhich = '';   // false for what's in use now, or the season you picked. Kept while the page is open
   // Any item you own can go through the same screen. What you were looking at is kept while the page is open.
   const TRY_KINDS = { backpack: 'Back blings', pickaxe: 'Pickaxes', glider: 'Gliders', shoe: 'Kicks', contrail: 'Contrails', aura: 'Auras', sidekick: 'Sidekicks', emote: 'Emotes', wrap: 'Wraps', body: 'Cars', decal: 'Decals', wheel: 'Wheels', trail: 'Trails', boost: 'Boosts', bass: 'Basses', guitar: 'Guitars', drum: 'Drums', keytar: 'Keytars', mic: 'Microphones', banner: 'Banner icons' };
   const tryView = { k: 'all', q: '', sort: 'got', only: false, top: 0 };
@@ -3703,14 +3715,14 @@
       const say = () => { const n = done.size; if (o) { skip.textContent = 'Next item'; return; } skip.textContent = n || isUsed() ? 'Next' : 'Skip'; skip.className = 'btn' + (n || isUsed() ? ' main' : ''); };
       const slotsIn = l => emote ? EMOTES : wrap ? WRAPS : kind === 'body' ? [suv ? 'suvbody' : 'body'] : kind === 'decal' ? [['body', 'decal'], ['suvbody', 'suvdecal']].filter(([b]) => l.items[b] && cars.includes(l.items[b])).map(y => y[1]) : [Object.keys(SLOT).find(k => SLOT[k].kinds.includes(kind))];
       const seenIn = l => slotsIn(l).some(k => l.items[k] === id);
-      const key = t => (t.g || '') + ':' + t.i;
+      const key = t => (t.a || t.g || '') + ':' + t.i;
       const picked = () => style === undefined ? bestStyle(id) || '' : style, styleIn = l => (l.styles || {})[slotsIn(l)[0]] || '', styleName = k => { const s = k && styleById(id, k); return s ? s.n : 'Default'; }, looksLike = k => { const s = k && styleById(id, k); return s && s.img ? Object.assign({}, x, { img: s.img }) : x; };
       // The loadout has this item, but in another style than the one picked above.
       const otherStyle = l => style !== undefined && slotsIn(l).length === 1 && seenIn(l) && styleIn(l) !== style;
       const apply = (t, slots) => {
         if (!tryStill(t)) { status('That loadout changed, so the list was refreshed.'); order = null; list(); return false; }
         const before = done.get(key(t)), r = tryWrite(t, slots, id, style); done.set(key(t), before ? { undo: () => { r.undo(); before.undo(); } } : r); placed.add(key(t)); doneNew(id); say();
-        status('Added to #' + (t.i + 1) + (t.g ? t.g[0] === '@' ? ', for its ' + t.note : ', for when ' + shortName(t.look) + ' is in' : '') + '.' + (r.off ? ' The ' + r.off + ' decal is for another car, so it was taken off.' : ''), false, ['Undo', () => { back1(t); }]);
+        status('Added to ' + (t.up || t.a ? shortName(t.look) : '#' + (t.i + 1)) + (t.a ? ', in your saved ' + t.a + ' set' : t.up ? ', for ' + t.up : t.g ? t.g[0] === '@' ? ', for its ' + t.note : ', for when ' + shortName(t.look) + ' is in' : '') + '.' + (r.off ? ' The ' + r.off + ' decal is for another car, so it was taken off.' : ''), false, ['Undo', () => { back1(t); }]);
         return true;
       };
       const back1 = t => {
@@ -3721,7 +3733,7 @@
       function cell(t, why) {
         const l = tryRead(t), L = lookOf(t.look), slots = slotsIn(l), on = seenIn(l), mine = done.has(key(t)), cur = slots.length === 1 ? item(l.items[slots[0]]) : null, st = cur && l.styles && l.styles[slots[0]] ? styleById(l.items[slots[0]], l.styles[slots[0]]) : null;
         const minis = slots.length > 1 ? (wrap ? [...new Set(slots.map(k => l.items[k]).filter(Boolean))] : slots.map(k => l.items[k] || '')) : null, full = minis ? minis.filter(Boolean).length : 0;
-        const tileEl = skinTile(L.x, { key: t.look, small: '#' + (t.i + 1) + (t.note ? ' \u00b7 ' + t.note : ''), name: shortName(t.look), rate: false, cls: on ? 'match' : '', title: shortName(t.look) + ' in #' + (t.i + 1), onclick: () => open(t, why) });
+        const tileEl = skinTile(L.x, { key: t.look, small: (t.up ? '' : '#' + (t.i + 1) + (t.note ? ' \u00b7 ' : '')) + (t.note || ''), name: shortName(t.look), rate: false, cls: on ? 'match' : '', title: shortName(t.look) + ' in #' + (t.i + 1), onclick: () => open(t, why) });
         tileEl.firstChild.append(slots.length === 1 ? h('span', { className: 'now' + (cur ? '' : ' no'), css: cur ? 'background:' + tint(cur) : '' }, cur ? img(st && st.img ? Object.assign({}, cur, { img: st.img }) : cur) : 'Empty') : '');
         const tl = tileEl.lastChild;
         if (minis) tl.append(h('span', { className: 'minis' + (wrap ? ' w' : '') }, full ? minis.map(m => h('i', {}, m && item(m) ? img(item(m)) : '')) : h('em', {}, wrap ? 'No wraps yet' : 'No emotes yet')));
@@ -3744,12 +3756,12 @@
       }
       function list() {
         if (!order) order = sortOut(); cells = new Map(); at = 0;
-        const { have, good, rest, all } = order, what = trySeason ? 'seasonal' : 'everyday', part = (title, name, ls, make) => { if (!ls.length) return null; const g = h('div', { className: 'pick wide', 'data-part': name }); fillGrid(g, ls, make); return [h('h2', {}, title), g]; };
-        if (!all.length) fill(body, h('p', {}, kind === 'decal' ? cars.length ? 'This decal is for the ' + cars.map(c => item(c).n).slice(0, 3).join(' or ') + ', and no ' + what + ' loadout has that car. Put the car in a loadout first' + (o ? '.' : ', or keep this for later.') : 'I can\'t tell which car this decal is for. You can still pick it by hand in a loadout.' : 'You have no ' + what + ' loadouts yet.'));
-        else fill(body, !o && part('Already in', 'have', have, t => cell(t, '')), good.length ? part(o ? 'It could suit these better' : 'Suggested', 'good', good, g => cell(g.t, g.why)) : h('p', { 'data-nogood': '1' }, busyColors ? 'Looking for good matches...' : 'Nothing stands out as a clear match, so here are all of them.'), part(good.length || have.length ? 'Your other ' + what + ' loadouts' : 'Your ' + what + ' loadouts', 'rest', rest, t => cell(t, '')), o && part('Already in', 'have', have, t => cell(t, '')));
+        const { have, good, rest, all } = order, what = trySeason || '', your = what ? what + ' loadouts' : 'loadouts', part = (title, name, ls, make) => { if (!ls.length) return null; const g = h('div', { className: 'pick wide', 'data-part': name }, ls.map(y => { try { return make(y); } catch (e) { const t = y.t || y; return h('div', { className: 'wtile' }, h('span', { className: 'sb' }, '#' + (t.i + 1) + ' could not be shown.')); } })); g.dataset.total = ls.length; return [h('h2', {}, title + ' (' + ls.length + ')'), g]; };
+        if (!all.length) fill(body, h('p', {}, kind === 'decal' ? cars.length ? 'This decal is for the ' + cars.map(c => item(c).n).slice(0, 3).join(' or ') + ', and no ' + (what ? what + ' ' : '') + 'loadout has that car. Put the car in a loadout first' + (o ? '.' : ', or keep this for later.') : 'I can\'t tell which car this decal is for. You can still pick it by hand in a loadout.' : what ? 'Nothing for ' + what + ' yet. Skins show up here once they\'re tagged ' + what + ', or are a swap or have a look for it.' : 'You have no loadouts yet.'));
+        else fill(body, h('p', { 'data-count': '1' }, kind === 'decal' ? 'This decal only fits the ' + cars.map(c => item(c).n).slice(0, 3).join(' or ') + ', so only ' + (what ? what + ' ' : '') + 'loadouts with that car are here: ' + all.length + '.' : what ? many(all.length, what + ' loadout', what + ' loadouts') + '.' : 'All ' + all.length + ' loadouts in use.'), !o && part('Already in', 'have', have, t => cell(t, '')), good.length ? part(o ? 'It could suit these better' : 'Suggested', 'good', good, g => cell(g.t, g.why)) : h('p', { 'data-nogood': '1' }, busyColors ? 'Looking for good matches...' : 'Nothing stands out as a clear match, so here are all of them.'), part(good.length || have.length ? 'Your other ' + your : 'Your ' + your, 'rest', rest, t => cell(t, '')), o && part('Already in', 'have', have, t => cell(t, '')));
         show(false);
       }
-      function show(one) { if (styles) { styles.style.display = one ? 'none' : ''; if (!one) drawStyles(); } body.style.display = one ? 'none' : ''; detail.style.display = one ? '' : 'none'; if (!one) detail.replaceChildren(); }
+      function show(one) { if (styles) { styles.style.display = one ? 'none' : ''; if (!one) drawStyles(); } which.style.display = one || !trySeason ? 'none' : ''; body.style.display = one ? 'none' : ''; detail.style.display = one ? '' : 'none'; if (!one) detail.replaceChildren(); }
       const goBack = t => { const box = body.closest('.box'); show(false); const c = cells.get(key(t)); if (c && c.el.isConnected) c.el.replaceWith(cell(t, c.why)); if (box) box.scrollTop = at; };
       // One loadout: what it has now, the new item, and everything else it wears.
       function open(t, why) {
@@ -3758,7 +3770,7 @@
         const box = body.closest('.box'); at = box.scrollTop;
         const l = tryRead(t), slots = slotsIn(l), L = lookOf(t.look), use = ks => { if (apply(t, ks)) { goBack(t); render(); } }, stop = h('button', { className: 'btn', 'data-keep': '1', onclick: () => goBack(t) }, 'Keep it as it is'), small = (k, o) => { const it = item(l.items[k]), s = it && l.styles && l.styles[k] ? styleById(l.items[k], l.styles[k]) : null; return skinTile(it, Object.assign({ key: s && s.key, small: slotName(k), name: it ? it.n + (s ? ' (' + s.n + ')' : '') : 'Empty', rate: false }, o)); };
         const others = SECTIONS.flatMap(([, ls]) => ls.map(y => y[0])).filter(k => k !== 'outfit' && l.items[k] && !slots.includes(k) && !(/^wrap/.test(k) && k !== 'wrap1'));
-        const head = h('div', { className: 'vhead' }, lookPic(t.look), h('div', {}, h('b', {}, shortName(t.look)), h('p', {}, '#' + (t.i + 1) + (t.note ? ' \u00b7 ' + t.note : '') + (why ? ' \u00b7 ' + why : ''))));
+        const head = h('div', { className: 'vhead' }, lookPic(t.look), h('div', {}, h('b', {}, shortName(t.look)), h('p', {}, (t.up ? '' : '#' + (t.i + 1) + (t.note ? ' \u00b7 ' : '')) + (t.note || '') + (why ? ' \u00b7 ' + why : ''))));
         let main;
         if (emote) main = [h('h2', {}, 'Which emote should it replace?'), emoteWheel(EMOTES.map((k, n) => { const it = item(l.items[k]), e = skinTile(it, { small: 'Emote ' + (n + 1), name: it ? it.n : 'Empty', rate: false, cls: 'wslot' + (l.items[k] === id ? ' on' : ''), onclick: () => use([k]) }); e.dataset.slot = k; return e; }), h('span', { className: 'hubpic', css: 'background:' + tint(x) }, img(x))), h('div', { className: 'row2' }, stop)];
         else if (slots.length > 1) main = [h('h2', {}, wrap ? 'Where should it go?' : 'Which car?'), h('div', { className: 'row2', css: 'margin-bottom:10px' }, h('button', { className: 'btn main', 'data-all': '1', onclick: () => use(slots) }, wrap ? 'On all 7' : 'Both'), stop), h('p', {}, 'Or tap just one to replace it.'), h('div', { className: 'pick' }, slots.map(k => small(k, { onclick: () => use([k]) })))];
@@ -3785,8 +3797,10 @@
             !at.length && h('button', { className: 'btn' + (e >= 0 ? '' : ' main'), 'data-place': '1', onclick: () => placeModal(lookKey(id), again) }, 'Choose a slot'),
             h('button', { className: 'btn', 'data-rate': '1', onclick: () => quizModal([score(id) ? lookKey(id) : id], { place: true, back: again }) }, 'Rate it by comparing')));
       }
-      const seasonBtn = (v, t) => h('button', { className: 'chip', 'data-season': String(v), 'aria-pressed': String(trySeason === v), css: trySeason === v ? 'background:#ffd84a' : '', onclick: () => { if (trySeason === v) return; trySeason = v; redo(); } }, t);
-      const chips = h('div', { className: 'chips' }), redo = () => { fill(chips, seasonBtn(false, 'Everyday'), seasonBtn(true, 'Seasonal')); order = null; list(); colors(); body.closest('.box').scrollTop = 0; };
+      const go = v => { if (trySeason === v) return; trySeason = v; if (v) tryWhich = v; redo(); }, seasonBtn = (v, t) => h('button', { className: 'chip', 'data-season': String(v), 'aria-pressed': String(!!trySeason === v), css: !!trySeason === v ? 'background:#ffd84a' : '', onclick: () => { if (!!trySeason !== v) go(v && (tryWhich || seasonOn())); } }, t);
+      const chips = h('div', { className: 'chips', role: 'group', 'aria-label': 'Which loadouts' }), which = h('div', { className: 'chips one wseas', role: 'group', 'aria-label': 'Season' }), redo = () => {
+        fill(chips, seasonBtn(false, 'In use now'), seasonBtn(true, 'By season')); which.style.display = trySeason ? '' : 'none';
+        fill(which, SEASONS.map(t => h('button', { className: 'chip', 'data-ws': t, 'aria-pressed': String(t === trySeason), css: t === trySeason ? 'background:' + SEASON_COLOR[t] : '', onclick: () => go(t) }, t))); order = null; list(); colors(); body.closest('.box').scrollTop = 0; };
       const looks = listedGroups(id).length || colorsFor(id).length, tags = [kindName(x), x.s && x.s + ' set', !x.s && x.sr].filter(Boolean).join(' \u00b7 ');
       const vpic = h('button', { className: 'vpic', 'aria-label': 'See ' + x.n + ' larger', css: 'background:' + tint(x), onclick: () => viewer(looksLike(picked()).img, x.n) }), seePic = () => vpic.replaceChildren(img(looksLike(kind === 'outfit' ? '' : picked()))); seePic();
       const styles = kind !== 'outfit' && looks ? h('details', { className: 'wstyle', open: true }, h('summary', {}, 'Style to use: ', h('b', {}, styleName(picked()))), h('div', {})) : null;
@@ -3798,7 +3812,7 @@
       modal('scroll walk', h('div', {},
         h('div', { className: 'wtop' }, h('h3', {}, (o ? '' : 'New: ') + x.n), h('button', { className: 'btn x', 'aria-label': 'Close', title: 'Close', onclick: () => { closeModal(); render(); } }, icon('close'))),
         h('div', { className: 'wcard' }, vpic, h('div', { className: 'wi' }, h('small', {}, o ? [tags, n0 ? 'in ' + many(n0, 'loadout', 'loadouts') : 'not used yet'].join(' \u00b7 ') : (total > 1 ? step + ' of ' + total + ' \u00b7 ' : '') + tags), kind !== 'outfit' && chips),
-          h('div', { className: 'wgo' }, o ? h('button', { className: 'btn', 'data-tryback': '1', onclick: () => { render(); o.back(); } }, o.browse ? 'All items' : 'Back') : left.length + later.length > 1 && h('button', { className: 'btn', 'data-later': '1', onclick: () => { later.push(left.shift()); next(); } }, 'Later'), (!o || left.length > 1) && skip))), styles, msg, body, detail);
+          h('div', { className: 'wgo' }, o ? h('button', { className: 'btn', 'data-tryback': '1', onclick: () => { render(); o.back(); } }, o.browse ? 'All items' : 'Back') : left.length + later.length > 1 && h('button', { className: 'btn', 'data-later': '1', onclick: () => { later.push(left.shift()); next(); } }, 'Later'), (!o || left.length > 1) && skip))), which, styles, msg, body, detail);
       msg.remove(); say(); detail.style.display = 'none';
       if (kind === 'outfit') outfit(); else redo();
       // The order gets better once the pictures' colors are in. It isn't changed under your finger.
