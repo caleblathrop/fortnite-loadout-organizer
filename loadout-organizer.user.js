@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      6.6
+// @version      6.7
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -1430,6 +1430,7 @@
     const step = d => h('button', { className: 'btn x', 'aria-label': d < 0 ? 'Previous loadout' : 'Next loadout', title: d < 0 ? 'Previous' : 'Next', disabled: stepTo(d) < 0, onclick: () => { const i = stepTo(d); if (i >= 0) openLoadout(i); } }, icon(d < 0 ? 'back' : 'next'));
     const key = o && ((l.styles && l.styles.outfit && styleById(oid, l.styles.outfit) && l.styles.outfit) || oid), L = o && lookOf(key);
     const worn = wasOf(l), leave = () => { closeModal(); render(); }, skinBtns = L ? [h('button', { className: 'btn', 'data-hint': 'A few quick questions work out its rating', onclick: () => quizModal([key], {}) }, 'Compare it'),
+      !isShuffle(sel) && h('button', { className: 'btn', 'data-replace': '1', 'data-hint': 'Your best skins without a loadout take it on, one by one', onclick: () => replaceModal(sel, leave) }, 'Find a replacement'),
       h('button', { className: 'btn', 'data-swap': '1', 'data-hint': 'Takes over a regular slot while its season is on', onclick: () => swapModal(worn ? worn.look : key, leave) }, worn ? 'Standing in for ' + shortName(worn.look) : swapText(key)),
       sel >= slotFrom() && !fitOn(l, sel) && h('button', { className: 'btn', 'data-fit': '1', 'data-hint': 'Same skin and slot, with its own items for each season', onclick: () => fitModal(homeId(l), leave) }, 'New look each season')].filter(Boolean) : [];
     const tags = () => h('div', { className: 'chips one', role: 'group', 'aria-label': 'Season tags' }, SEASONS.map(t => seasonChip(() => { const c = data.loadouts[sel]; return c.tags || (c.tags = []); }, t, () => { save(); render(); if (ph) more(); })),
@@ -3215,6 +3216,71 @@
         const l = data.loadouts[slot] = blank(), uid = up.split('|')[0]; setOutfit(l, uid); l.tags = []; if (up !== uid) (l.styles || (l.styles = {})).outfit = up; else if (l.styles) delete l.styles.outfit; const back1 = savedGear(up, l); gearUp(l); save(); render();
         show(shortName(up) + ' is in slot #' + (slot + 1) + (back1 ? ', with the items it had before' : ', with items from its own set') + '. Change loadout ' + (slot + 1) + ' in Fortnite to match.', h('button', { className: 'btn main', onclick: done }, 'Done'));
       } }, 'Put it in slot #' + (slot + 1)), h('button', { className: 'btn', onclick: done }, 'Not now'));
+    }
+    intro();
+  }
+
+  // Is there anything better for this slot? Its skin meets the best ones that have no loadout, and whoever wins stays on.
+  const ROUND = 20;
+  function challengers(i) {
+    const s = i < slotFrom() ? data.seasonal.season : '', free = k => !isOut(k) && !slotsWith(k).length, home = homeLook(data.loadouts[i]).split('|')[0];
+    const net = {}; for (const d of duelList(data.duels)) { const w = d.y - 0.5; net[d.a] = (net[d.a] || 0) + w; net[d.b] = (net[d.b] || 0) - w; }
+    const good = s ? seasonPicks(s, used => !used.length).map(x => x.k).filter(k => rating(k)) : poolLooks('outfit', '').filter(free).sort((a, b) => rating(b) - rating(a) || (net[b] || 0) - (net[a] || 0));
+    const raw = (s ? seasonPicks(s, used => !used.length).map(x => x.k).filter(k => !rating(k)) : ownedOf(['outfit']).sort(byOut).map(x => x.i.toLowerCase()).filter(id => !score(id) && inPool(id, '') && free(id)));
+    // Every fifth one is a skin you haven't rated, newest first.
+    const out = []; while (good.length || raw.length) { out.push(...good.splice(0, good.length && raw.length ? 4 : ROUND)); out.push(...raw.splice(0, good.length || out.length % 5 === 4 ? 1 : ROUND)); }
+    return out.filter(k => k.split('|')[0] !== home || isOwn(k));
+  }
+  function replaceModal(i, back) {
+    const home = homeLook(data.loadouts[i]), name = shortName(home), all = challengers(i), body = h('div', { className: 'rt' }), season = i < slotFrom() ? data.seasonal.season : '', what = season || 'everyday';
+    let champ = home, at = 0, goal = Math.min(ROUND, all.length), n = 0, line = []; const log = [], fresh = new Set();
+    const done = () => { duelKeys = null; back(); };
+    modal('scroll', h('div', {}, h('h3', {}, 'Replace ' + name + '?'), h('button', { className: 'btn', onclick: done }, 'Close')), body);
+    function intro() {
+      fill(body, h('div', { className: 'vhead' }, lookPic(home), h('div', {}, h('b', {}, name), h('p', {}, 'In slot #' + (i + 1) + (season ? ', for ' + season : '')))),
+        all.length ? [h('p', {}, 'It goes up against the best ' + what + ' skins you have without a loadout. Pick the one you\'d rather have in this slot, and the winner stays on. Some you haven\'t rated yet are mixed in.'),
+          h('div', { className: 'row2' }, h('button', { className: 'btn main', 'data-go': '1', onclick: ask }, 'Start \u00b7 up to ' + many(goal, 'question', 'questions')))]
+          : h('p', {}, 'Every ' + what + ' skin you own already has a loadout, or is one you left out.'));
+    }
+    // Moves on, without asking again about two challengers you already compared.
+    function ask() {
+      while (at < goal && champ !== home) { const v = data.duels[pairKey(champ, all[at])]; if (!v || v[0] === 'k') break; const a = v === '0' ? 1 : (v === '1') === (champ < all[at]) ? 1 : 0; if (!a) { line = [all[at], ...line]; champ = all[at]; } at++; }
+      if (at >= goal) { result(); return; }
+      const foe = all[at], pk = pairKey(champ, foe);
+      const pick = y => { log.push({ champ, at, line, pk, old: data.duels[pk], n }); answer(champ, foe, y); fresh.add(pk); save(); n++; if (y === 0) { line = [foe, ...line]; champ = foe; } at++; ask(); };
+      duelKeys = pick; if (all[at + 1]) preload(all[at + 1]);
+      fill(body, duel('Which would you rather have in slot #' + (i + 1) + '?', champ, foe, pick, log.length > 0 && undo, n > 0 && h('button', { className: 'btn', 'data-stop': '1', onclick: result }, 'Stop here')), h('p', { css: 'text-align:center' }, 'Question ' + (n + 1) + ' of up to ' + (n + goal - at)));
+    }
+    function undo() {
+      const x = log.pop(); if (x.old === undefined) delete data.duels[x.pk]; else data.duels[x.pk] = x.old; if (!log.some(y => y.pk === x.pk)) fresh.delete(x.pk);
+      champ = x.champ; at = x.at; line = x.line; n = x.n; save(); ask();
+    }
+    function result() {
+      duelKeys = null; const left = all.length - Math.max(at, goal), more = at < goal ? h('button', { className: 'btn', 'data-round': '1', onclick: ask }, 'Keep going') : left > 0 && h('button', { className: 'btn', 'data-round': '1', onclick: () => { goal = Math.min(all.length, goal + ROUND); ask(); } }, 'Try ' + Math.min(ROUND, left) + ' more'), back1 = log.length > 0 && h('button', { className: 'btn', onclick: undo }, 'Undo last answer');
+      if (champ === home) { fill(body, h('p', { css: 'font-size:16px;color:#eceef2' }, name + ' keeps slot #' + (i + 1) + '.'), h('p', {}, 'You preferred it to all ' + at + ' you compared it with.'), h('div', { className: 'row2' }, h('button', { className: 'btn main', onclick: done }, 'Done'), more, back1)); return; }
+      choose(champ, more, back1);
+    }
+    function choose(up, more, back1) {
+      const U = lookOf(up), D = lookOf(home), l = data.loadouts[i], had = !!savedGear(up, l); let clean = true;
+      fill(body, h('p', { css: 'font-size:16px;color:#eceef2' }, (up === champ ? shortName(up) + ' came out on top. ' : '') + 'Give it slot #' + (i + 1) + '?'),
+        h('div', { className: 'duel' }, [[D, 'Goes out'], [U, 'Comes in']].map(([k, t]) => h('div', { className: 'dc' }, h('div', { className: 'dp', css: 'background:' + tint(k.x) }, k.x ? fullPic(k) : ''), h('b', {}, k.name), h('small', {}, t + (rating(k.key) ? ' \u00b7 \u2605' + starText(rating(k.key)) : ''))))),
+        h('label', { className: 'ck', css: 'margin:10px 0' }, h('input', { type: 'checkbox', checked: true, onchange: e => { clean = e.target.checked; } }), (had ? 'Give it back the items it had before' : 'Start with items from its own set') + ' (off keeps the items ' + name + ' has)'),
+        h('div', { className: 'row2' }, h('button', { className: 'btn main', 'data-put': '1', onclick: () => put1(up, clean, had) }, 'Replace ' + name), h('button', { className: 'btn', onclick: done }, 'Keep ' + name), more, back1),
+        line.length > 1 && [h('h2', {}, 'You also picked these over it'), h('div', { className: 'pick' }, line.filter(k => k !== up).map(k => skinTile(lookOf(k).x, { key: k, name: shortName(k), onclick: () => { choose(k, more, back1); body.closest('.box').scrollTop = 0; } })))]);
+    }
+    function put1(up, clean, had) {
+      const before = { duels: clone(data.duels), ranks: clone(data.ranks), loadouts: clone(data.loadouts), fresh: clone(data.fresh) }, old = data.loadouts[i], id = up.split('|')[0], r = data.ranks[CUT];
+      const a = !season && cutPlace(home), b = a && cutPlace(up);
+      if (a && a.inn) { r.keys = b && !b.inn ? r.keys.map(k => k === a.key ? b.key : k) : r.keys.filter(k => k !== a.key); r.rest = [...r.rest.filter(k => !b || k !== b.key), a.key]; r.at = Date.now(); }
+      // You changed your mind about this skin, so what you answered about it before today no longer counts.
+      for (const k in data.duels) if (!fresh.has(k) && k.split('~').includes(home)) delete data.duels[k];
+      if (!season) for (const t of ['all', 'top']) { const o = data.ranks['Everyday ' + t]; if (o) { o.keys = o.keys.filter(k => k !== home); o.rest = o.rest.filter(k => k !== home); } }
+      const g = wasOf(old) ? data.gear['^' + home] || gearOf(old, 0) : gearOf(old, 0), l = data.loadouts[i] = blank(); setLook(l, up, season || undefined);
+      if (clean) gearUp(l); else { l.items = Object.assign({ outfit: id }, g.items); l.styles = Object.assign({}, l.styles, g.styles); }
+      l.tags = season ? [season] : [...lookTags(up)]; if (data.fresh[id]) data.fresh[id] = 0; standing = null; save(); render();
+      fill(body, h('p', { css: 'font-size:16px;color:#eceef2' }, shortName(up) + ' is in slot #' + (i + 1) + (clean ? had ? ', with the items it had before' : '' : ', with the items ' + name + ' had') + '. Change loadout ' + (i + 1) + ' in Fortnite to match.'), h('p', {}, 'The items ' + name + ' had are saved, so it gets them back if you ever put it in again.'),
+        h('div', { className: 'row2' }, h('button', { className: 'btn main', onclick: done }, 'Done'), h('button', { className: 'btn', 'data-back1': '1', onclick: () => { Object.assign(data, clone(before)); standing = null; save(); render(); result(); } }, 'Undo')));
+      body.closest('.box').scrollTop = 0;
     }
     intro();
   }
