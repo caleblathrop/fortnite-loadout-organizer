@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Fortnite Loadout Organizer (fortnite.gg)
 // @namespace    personal.loadout.organizer
-// @version      6.5
+// @version      6.6
 // @homepageURL  https://github.com/caleblathrop/fortnite-loadout-organizer
 // @updateURL    https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
 // @downloadURL  https://raw.githubusercontent.com/caleblathrop/fortnite-loadout-organizer/main/loadout-organizer.user.js
@@ -132,7 +132,7 @@
   data.fit = data.fit || {};              // 'winter>id' -> { look, note }: how that skin looks that season. Its items are in data.gear, under '@winter>id'
   data.gear = data.gear || {};            // look -> { at, name, items, styles }: what a skin had when it last left your loadouts
   data.duels = data.duels || {};          // 'a~b' -> which one you picked
-  data.archive = data.archive || {};      // 'Winter 2027' -> { season, year, saved, loadouts }
+  data.archive = data.archive || {};      // 'Spring 2027' -> { season, year, saved, loadouts }. A winter has the year it starts in: 'Winter 2026' is 26-27
   data.seasonal = data.seasonal || null;  // { season, year, skip }: what slots 1 to 15 hold now
   // ---------- Styles (variants) ----------
   const STYLE_IMG = 'https://fortnite-api.com/images/cosmetics/br/';
@@ -423,6 +423,18 @@
   let snap = flat();
   // Before 5.8 each device had its own list of new items.
   { const old = get('lo.new', null); if (Array.isArray(old) && old.length) { for (const id of old) if (data.fresh[id] === undefined) { data.fresh[id] = 1; data.mt['u:' + id] = Date.now(); } snap = flat(); put('lo.data', data); put('lo.new', []); } }
+  // Before 6.6 the winter of 26-27 turned into 'Winter 2027' on New Year's. It's one winter, so that goes back to 2026.
+  function fixWinter() {
+    if (Date.now() >= Date.UTC(2027, 8, 1)) return false;
+    const OLD = 'Winter 2026', LATE = 'Winter 2027', s = data.seasonal, a = data.archive, who = ls => (ls || []).map(l => l && l.items && l.items.outfit || '').join();
+    const on = !!s && s.season === 'Winter' && s.year === 2027; if (!on && !a[LATE] && !(s && s.skip === LATE)) return false;
+    if (s && s.skip === LATE) s.skip = OLD;
+    if (on) { s.year = 2026; if (a[OLD]) { if (who(a[OLD].loadouts) !== who(data.loadouts.slice(0, 15))) a['Earlier ' + OLD] = a[OLD]; delete a[OLD]; } }
+    if (a[LATE]) { a[a[OLD] || s && s.season === 'Winter' && s.year === 2026 ? 'Later ' + OLD : OLD] = Object.assign(a[LATE], { year: 2026 }); delete a[LATE]; }
+    const f = flat(); for (const k of new Set([...Object.keys(f), ...Object.keys(snap)])) if (f[k] !== snap[k]) data.mt[k] = Date.now();
+    snap = f; return true;
+  }
+  if (fixWinter()) put('lo.data', data);
   // The last changes on this device, newest last, each as the entries it changed with their old and new values.
   const undoLog = []; let undoing = false;
   function remember(was, is, now) {
@@ -524,7 +536,7 @@
       else if (lt > rt) newer = true;
       else if (rf[k] !== local[k]) { if (local[k] == null) { applyFlat(k, rf[k]); changed = true; } else newer = true; }
     }
-    if (changed) { standing = null; snap = flat(); }
+    if (changed) { standing = null; snap = flat(); if (fixWinter()) newer = true; }
     return { changed, newer };
   }
   function mergeTab(other) {
@@ -1363,7 +1375,7 @@
     const swp = pr.length ? '' : swapNote(l, i), sig = [title, sub, swp, pic, pr.length, i === sel, seas && data.seasonal.season, !!o, shuf, todoOf(l).length].join('|'), had = shell.rows.get(i);
     if (had && had.sig === sig) return had.el;
     const el = h('button', { className: 'row' + (o || shuf ? '' : ' empty'), 'aria-current': String(i === sel), onclick: () => openLoadout(i) },
-      h('span', { className: 'num', css: seas ? 'color:' + SEASON_COLOR[data.seasonal.season] : '', title: seas ? 'Seasonal slot: ' + setKey(data.seasonal) : '' }, '#' + (i + 1)),
+      h('span', { className: 'num', css: seas ? 'color:' + SEASON_COLOR[data.seasonal.season] : '', title: seas ? 'Seasonal slot: ' + setName(data.seasonal) : '' }, '#' + (i + 1)),
       h('span', { className: 'thumb' }, had && had.pic === pic && had.img ? had.img : shuf ? icon('shuffle') : o && img(pic === o.img ? o : Object.assign({}, o, { img: pic })), hasTodo(l) && h('span', { className: 'ex', title: many(todoOf(l).length, 'new item', 'new items') + ' to add in Fortnite', role: 'img', 'aria-label': many(todoOf(l).length, 'new item', 'new items') + ' to add in Fortnite' }, '!')),
       h('span', { className: 'rn' }, h('b', {}, title), h('span', { className: pr.length ? 'warn' : '' }, sub), swp && h('span', { className: 'swp' + (wasOf(l) ? ' on' : '') }, icon('swap'), h('span', {}, swp))));
     shell.rows.set(i, { sig, el, pic, img: el.querySelector('img') });
@@ -2073,7 +2085,7 @@
     for (const [id, list] of gearIndex()) {
       if (!item(id)) continue; const any = list.find(y => !isOwn(y.look)), seen = new Set();
       for (const y of [any, ...list.filter(z => isOwn(z.look))]) { if (!y || seen.has(y.look)) continue; seen.add(y.look); if (ownGear(y.look) !== y.g) continue;
-        out.push({ id: y.look, look: y.look, g: y.g, kind: y.set ? 'season' : 'out', del: !y.set, what: y.set ? 'From ' + y.set : 'Not in a loadout' }); }
+        out.push({ id: y.look, look: y.look, g: y.g, kind: y.set ? 'season' : 'out', del: !y.set, what: y.set ? 'From ' + setName(y.set) : 'Not in a loadout' }); }
     }
     return out.sort((a, b) => (b.g.at || 0) - (a.g.at || 0) || shortName(a.look).localeCompare(shortName(b.look)));
   }
@@ -2277,8 +2289,12 @@
   const SEASONAL = 15;
   // Each season's first month, 1 to 12: Winter January, Spring March, Summer April, Fall September, Christmas November.
   const STARTS = [[11, 'Christmas'], [9, 'Fall'], [4, 'Summer'], [3, 'Spring'], [1, 'Winter']];
-  const seasonNow = () => { const d = new Date(), m = d.getMonth() + 1; return { season: STARTS.find(x => m >= x[0])[1], year: d.getFullYear() }; };
+  const seasonNow = () => { const d = new Date(), m = d.getMonth() + 1; return { season: STARTS.find(x => m >= x[0])[1], year: m < STARTS[3][0] ? d.getFullYear() - 1 : d.getFullYear() }; };
   const setKey = x => x.season + ' ' + x.year;
+  // How a set is called: 'Spring 2027', but 'Winter 26-27'.
+  const setName = x => String(typeof x === 'string' ? x : setKey(x)).replace(/^(.*Winter) (\d{4})\b/, (m, w, y) => w + ' ' + y.slice(2) + '-' + String(+y + 1).slice(2));
+  // The year a season gets when you pick it: the one it's in now, or else this year's.
+  const yearOf = t => { const now = seasonNow(); return t === now.season ? now.year : new Date().getFullYear(); };
   const isSeasonal = i => !!data.seasonal && i < SEASONAL;
   const hasStuff = l => !!l && (!!l.name || Object.keys(l.items || {}).length > 0);
   const clone = x => JSON.parse(JSON.stringify(x));
@@ -2376,9 +2392,9 @@
       };
       modal('small', h('h3', {}, 'Seasonal slots'),
         h('p', {}, 'Slots 1 to 15 are set aside for one season at a time. When the season changes, the set is saved with its year, so you can look back at it or use it again next year.'),
-        h('div', { className: 'row2' }, 'Start with', h('select', { 'aria-label': 'Season to start with', onchange: e => { season = e.target.value; show(); } }, SEASONS.map(t => h('option', { value: t, selected: t === season }, t + ' ' + now.year)))),
+        h('div', { className: 'row2' }, 'Start with', h('select', { 'aria-label': 'Season to start with', onchange: e => { season = e.target.value; show(); } }, SEASONS.map(t => h('option', { value: t, selected: t === season }, setName({ season: t, year: yearOf(t) }))))),
         info,
-        h('div', { className: 'row2' }, h('button', { className: 'btn main', onclick: () => { const r = startSeasonal(season, now.year); sel = 0; render(); seasonalModal(); status(setKey(data.seasonal) + ' now has slots 1 to 15.' + (r.moved ? ' ' + r.moved + ' loadouts moved to other slots.' : '')); } }, 'Set aside slots 1 to 15'),
+        h('div', { className: 'row2' }, h('button', { className: 'btn main', onclick: () => { const r = startSeasonal(season, yearOf(season)); sel = 0; render(); seasonalModal(); status(setName(data.seasonal) + ' now has slots 1 to 15.' + (r.moved ? ' ' + r.moved + ' loadouts moved to other slots.' : '')); } }, 'Set aside slots 1 to 15'),
           h('button', { className: 'btn', onclick: () => versionsModal() }, 'Swaps'), h('button', { className: 'btn', onclick: closeModal }, 'Cancel')));
       show(); return;
     }
@@ -2386,7 +2402,7 @@
     const twice = ls.map((l, i) => i).filter(i => ls[i].items.outfit && standsIn(ls[i].items.outfit, cur.season));
     let skip = true, sets = savedSets();
     const tagged = ownedOf(['outfit']).filter(o => seasonMatch(o.i.toLowerCase(), cur.season)).length;
-    modal('scroll', h('div', { className: 'row2' }, h('h3', {}, 'Slots 1 to 15: ' + setKey(cur)), h('button', { className: 'btn', onclick: () => switchModal() }, 'Change season'), shut()),
+    modal('scroll', h('div', { className: 'row2' }, h('h3', {}, 'Slots 1 to 15: ' + setName(cur)), h('button', { className: 'btn', onclick: () => switchModal() }, 'Change season'), shut()),
       seasonTabs('slots'),
       h('p', {}, 'You have ' + tagged + (tagged === 1 ? ' skin' : ' skins') + ' tagged ' + cur.season + '. ' + (tagged ? 'Tap a slot to open it.' : 'Tag some in Rate skins to fill these for you, or tap a slot to choose one yourself.')),
       twice.length > 0 && h('div', { className: 'note newbar', css: 'margin:0 0 12px', 'data-twice': '1' }, h('span', { css: 'flex:1 1 220px' }, twice.map(i => '#' + (i + 1) + ' ' + label(ls[i], i)).join(', ') + (twice.length === 1 ? ' is a swap that already comes' : ' are swaps that already come') + ' in outside these 15.'),
@@ -2397,42 +2413,42 @@
         ''),
       empty > 0 && h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: true, onchange: e => { skip = e.target.checked; } }), 'Skip skins that are already in slots 16 to 200'),
       h('h2', {}, 'Saved sets'),
-      sets.length ? h('div', { className: 'sets' }, sets.map(k => h('button', { className: 'btn', onclick: () => savedModal(k) }, k + '  \u00b7  ' + data.archive[k].loadouts.filter(hasStuff).length))) : h('p', {}, 'None yet. ' + setKey(cur) + ' is saved here when you change season.'));
+      sets.length ? h('div', { className: 'sets' }, sets.map(k => h('button', { className: 'btn', onclick: () => savedModal(k) }, setName(k) + '  \u00b7  ' + data.archive[k].loadouts.filter(hasStuff).length))) : h('p', {}, 'None yet. ' + setName(cur) + ' is saved here when you change season.'));
   }
   function switchModal(preset) {
     const now = seasonNow(), cur = data.seasonal;
-    let season = preset || (now.season !== cur.season ? now.season : SEASONS[(SEASONS.indexOf(cur.season) + 1) % SEASONS.length]), year = now.year, from = 'fill', skip = true;
+    let season = preset || (now.season !== cur.season ? now.season : SEASONS[(SEASONS.indexOf(cur.season) + 1) % SEASONS.length]), year = yearOf(season), from = 'fill', skip = true;
     const box = h('div', {});
     function draw() {
       const target = season + ' ' + year, same = savedSets().filter(k => data.archive[k].season === season);
       from = data.archive[target] ? target : same[0] || 'fill';
-      const opts = [...same.map(k => [k, k === target ? 'Go back to ' + k + ' as you left it' : 'Start from ' + k]), ['fill', 'Fill with my best rated ' + season + ' skins'], ['empty', 'Start with 15 empty slots']];
+      const opts = [...same.map(k => [k, k === target ? 'Go back to ' + setName(k) + ' as you left it' : 'Start from ' + setName(k)]), ['fill', 'Fill with my best rated ' + season + ' skins'], ['empty', 'Start with 15 empty slots']];
       box.replaceChildren(
-        h('div', { className: 'row2' }, 'Season', h('select', { 'aria-label': 'New season', onchange: e => { season = e.target.value; draw(); } }, SEASONS.map(t => h('option', { value: t, selected: t === season }, t))),
-          h('select', { 'aria-label': 'Year', onchange: e => { year = +e.target.value; draw(); } }, [now.year - 1, now.year, now.year + 1].map(y => h('option', { value: y, selected: y === year }, String(y))))),
-        target === setKey(cur) ? h('p', {}, target + ' is already in slots 1 to 15.') : h('div', {}, opts.map(([v, t]) => h('label', { className: 'ck', css: 'padding:6px 0' }, h('input', { type: 'radio', name: 'from', checked: v === from, onchange: () => { from = v; } }), t))),
+        h('div', { className: 'row2' }, 'Season', h('select', { 'aria-label': 'New season', onchange: e => { season = e.target.value; year = yearOf(season); draw(); } }, SEASONS.map(t => h('option', { value: t, selected: t === season }, t))),
+          h('select', { 'aria-label': 'Year', onchange: e => { year = +e.target.value; draw(); } }, [-1, 0, 1].map(n => yearOf(season) + n).map(y => h('option', { value: y, selected: y === year }, setName({ season, year: y }).slice(season.length + 1))))),
+        target === setKey(cur) ? h('p', {}, setName(target) + ' is already in slots 1 to 15.') : h('div', {}, opts.map(([v, t]) => h('label', { className: 'ck', css: 'padding:6px 0' }, h('input', { type: 'radio', name: 'from', checked: v === from, onchange: () => { from = v; } }), t))),
         h('label', { className: 'ck' }, h('input', { type: 'checkbox', checked: skip, onchange: e => { skip = e.target.checked; } }), 'When filling, skip skins that are already in slots 16 to 200'),
         h('div', { className: 'row2', css: 'margin-top:12px' }, h('button', { className: 'btn main', disabled: target === setKey(cur), onclick: () => {
           const old = setKey(cur), was = clone(data.loadouts); switchSeason(season, year, from, skip); sel = 0; render(); const diff = data.loadouts.map((l, i) => ({ i, from: wears(was[i]), to: wears(l), gear: otherItems(l, gearOf(was[i])) })).filter(x => x.i >= SEASONAL && x.from !== x.to && x.from && x.to).concat(lastFits).sort((a, b) => a.i - b.i);
           seasonalModal(diff.length > 0 && h('div', { className: 'note', css: 'margin:0 0 12px', 'data-diff': '1' }, h('b', {}, many(diff.length, 'other loadout', 'other loadouts') + (lastFits.length ? ' changed' : ' swapped') + '. Make the same changes in Fortnite:'), h('ul', { className: 'vlist' }, diff.map(planLine))));
-          status(old + ' is saved, and ' + target + ' is in slots 1 to 15.' + (diff.length ? ' ' + many(diff.length, 'other loadout', 'other loadouts') + (lastFits.length ? ' changed.' : ' swapped.') : ''));
-        } }, 'Save ' + setKey(cur) + ' and switch'), h('button', { className: 'btn', onclick: closeModal }, 'Cancel')));
+          status(setName(old) + ' is saved, and ' + setName(target) + ' is in slots 1 to 15.' + (diff.length ? ' ' + many(diff.length, 'other loadout', 'other loadouts') + (lastFits.length ? ' changed.' : ' swapped.') : ''));
+        } }, 'Save ' + setName(cur) + ' and switch'), h('button', { className: 'btn', onclick: closeModal }, 'Cancel')));
     }
     modal('small', h('h3', {}, 'Change season'), box); draw();
   }
   function savedModal(k) {
     const a = data.archive[k]; if (!a) return;
     let sure = false;
-    const del = h('button', { className: 'btn', onclick: () => { if (!sure) { sure = true; del.textContent = 'Tap again to delete ' + k; return; } delete data.archive[k]; save(); seasonalModal(); } }, 'Delete');
+    const del = h('button', { className: 'btn', onclick: () => { if (!sure) { sure = true; del.textContent = 'Tap again to delete ' + setName(k); return; } delete data.archive[k]; save(); seasonalModal(); } }, 'Delete');
     const msg = h('p', {}, 'Tap a loadout to copy it into the next empty slot after 15.');
-    modal('scroll', h('h3', {}, k), msg,
+    modal('scroll', h('h3', {}, setName(k)), msg,
       setTiles(a.loadouts, l => {
         const i = nextEmpty(true);
         if (i < 0) { msg.textContent = 'Slots 16 to 200 are all full. Clear one first.'; return; }
         data.loadouts[i] = clone(l); save(); render(); msg.textContent = label(l, i) + ' is now in slot #' + (i + 1) + '.';
       }),
       h('div', { className: 'row2' },
-        h('button', { className: 'btn', onclick: async e => { try { await navigator.clipboard.writeText(setText(k, a.loadouts)); e.target.textContent = 'Copied'; } catch (x) { e.target.textContent = 'Could not copy'; } } }, 'Copy as a list'),
+        h('button', { className: 'btn', onclick: async e => { try { await navigator.clipboard.writeText(setText(setName(k), a.loadouts)); e.target.textContent = 'Copied'; } catch (x) { e.target.textContent = 'Could not copy'; } } }, 'Copy as a list'),
         del, h('button', { className: 'btn', onclick: () => seasonalModal() }, 'Back')));
   }
   function seasonBanner() {
@@ -2440,7 +2456,7 @@
     const now = seasonNow(), k = setKey(now);
     if (k === setKey(data.seasonal) || data.seasonal.skip === k) return null;
     const last = savedSets().find(x => data.archive[x].season === now.season);
-    return h('div', { className: 'note newbar' }, h('span', {}, 'It\'s ' + now.season + ' now, and slots 1 to 15 still hold ' + setKey(data.seasonal) + '.' + (last ? ' You have ' + last + ' saved.' : '')),
+    return h('div', { className: 'note newbar' }, h('span', {}, 'It\'s ' + now.season + ' now, and slots 1 to 15 still hold ' + setName(data.seasonal) + '.' + (last ? ' You have ' + setName(last) + ' saved.' : '')),
       h('button', { className: 'btn', onclick: () => switchModal(now.season) }, 'Change to ' + now.season),
       h('button', { className: 'btn', onclick: () => { data.seasonal.skip = k; save(); render(); } }, 'Not now'));
   }
@@ -3304,7 +3320,7 @@
       const beaten = !mixed && low.length > 0 && mine > 0 && mine < rating(slotLook(low[0]));
       const seen = new Set(), five = mixed ? [] : low.filter(i => !seen.has(slotLook(i)) && seen.add(slotLook(i))).slice(0, 5);
       fill(body, 
-        later && h('p', { css: 'color:#ffd84a' }, 'This is a ' + group + ' skin, and slots 1 to 15 hold ' + setKey(data.seasonal) + '. You can leave it out for now and add it when you change season.'),
+        later && h('p', { css: 'color:#ffd84a' }, 'This is a ' + group + ' skin, and slots 1 to 15 hold ' + setName(data.seasonal) + '. You can leave it out for now and add it when you change season.'),
         e >= 0 ? h('div', { className: 'row2' }, h('button', { className: 'btn' + (later ? '' : ' main'), onclick: () => { fresh = true; put1(e); } }, 'Put it in empty slot #' + (e + 1)), low.length > 0 && 'or replace one of these:')
           : h('p', {}, now ? 'Your ' + data.seasonal.season + ' slots, 1 to 15, are full, so one has to go.' : 'All your slots are full, so one has to go.' + (data.seasonal ? ' Seasonal slots 1 to 15 are left out.' : '')),
         beaten && h('p', { css: 'color:#ffd84a' }, 'You rated it below every rated ' + group + ' skin here, so you may want to leave it out.'),
@@ -3614,7 +3630,7 @@
   function tryTargets(season) {
     const out = [], seen = new Set(), now = seasonOn(), set = season && season !== now && setFor(season);
     if (season && season !== now && slotFrom()) {
-      if (set) (data.archive[set].loadouts || []).forEach((l, i) => { if (l && l.items && l.items.outfit && item(l.items.outfit)) out.push({ i, a: set, look: wears(l), note: set }); });
+      if (set) (data.archive[set].loadouts || []).forEach((l, i) => { if (l && l.items && l.items.outfit && item(l.items.outfit)) out.push({ i, a: set, look: wears(l), note: setName(set) }); });
       else seasonPicks(season, used => !used.some(i => i >= SEASONAL)).slice(0, SEASONAL).forEach(({ k }, i) => { const at = data.loadouts.findIndex(l => l.items.outfit && homeLook(l) === k); out.push(at >= 0 ? { i: at, look: wears(data.loadouts[at]), note: 'in use now' } : { i, g: k, up: season, look: k, note: 'likely for ' + season }); });
     }
     data.loadouts.forEach((l, i) => {
@@ -3722,7 +3738,7 @@
       const apply = (t, slots) => {
         if (!tryStill(t)) { status('That loadout changed, so the list was refreshed.'); order = null; list(); return false; }
         const before = done.get(key(t)), r = tryWrite(t, slots, id, style); done.set(key(t), before ? { undo: () => { r.undo(); before.undo(); } } : r); placed.add(key(t)); doneNew(id); say();
-        status('Added to ' + (t.up || t.a ? shortName(t.look) : '#' + (t.i + 1)) + (t.a ? ', in your saved ' + t.a + ' set' : t.up ? ', for ' + t.up : t.g ? t.g[0] === '@' ? ', for its ' + t.note : ', for when ' + shortName(t.look) + ' is in' : '') + '.' + (r.off ? ' The ' + r.off + ' decal is for another car, so it was taken off.' : ''), false, ['Undo', () => { back1(t); }]);
+        status('Added to ' + (t.up || t.a ? shortName(t.look) : '#' + (t.i + 1)) + (t.a ? ', in your saved ' + setName(t.a) + ' set' : t.up ? ', for ' + t.up : t.g ? t.g[0] === '@' ? ', for its ' + t.note : ', for when ' + shortName(t.look) + ' is in' : '') + '.' + (r.off ? ' The ' + r.off + ' decal is for another car, so it was taken off.' : ''), false, ['Undo', () => { back1(t); }]);
         return true;
       };
       const back1 = t => {
@@ -3891,7 +3907,7 @@
   }
 
   function backupModal() {
-    const text = (data.seasonal ? 'Slots 1 to 15: ' + setKey(data.seasonal) + '\n' : '') + data.loadouts.map((l, i) => {
+    const text = (data.seasonal ? 'Slots 1 to 15: ' + setName(data.seasonal) + '\n' : '') + data.loadouts.map((l, i) => {
       const parts = Object.entries(l.items).map(([k, id]) => { const st = l.styles && l.styles[k] ? styleById(id, l.styles[k]) : null; return slotName(k) + ': ' + ((item(id) || {}).n || id) + (st ? ' (' + st.n + ')' : ''); });
       return parts.length || l.name ? '#' + (i + 1) + ' ' + label(l, i) + ((l.tags || []).length ? ' [' + l.tags.join(', ') + ']' : '') + '\n   ' + parts.join(' | ') : null;
     }).filter(Boolean).join('\n');
